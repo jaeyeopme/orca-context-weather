@@ -174,12 +174,12 @@ async function link(c, id, resolve) {
 // shortcut: the TTL is not in the reply, so 1 h is assumed; wrong for an account on the 5-minute cache.
 export function rowOf(page, before = null) {
   const turn = page?.latestTurn, usage = turn?.turn?.contextUsage, used = usage?.used
-  if (!used) return turn ? before : null
+  // A compaction leaves a status item in its turn: new context, and a cold cache while nothing in the turn came after it. Its usage can come later.
+  const newest = turn && page.items?.findLast(i => i.turnScope?.turnItemId === turn.itemId)
+  const compactedAt = newest?.body?.presentation === 'compaction' ? newest.observedAt : null
+  if (!used) return compactedAt !== null ? { context: null, cache: { compacted: true, compactedAt } } : turn ? before : null
   const tokens = used.kind === 'report' ? used.usedTokens : used.kind === 'estimate' ? Object.values(used.usage).reduce((a, b) => a + b, 0) : 0
   const window = used.windowTokens ?? usage.window?.tokens ?? before?.context?.window
-  // A compaction leaves a status item in its turn: new context, and a cold cache while nothing in the turn came after it.
-  const newest = page.items?.findLast(i => i.turnScope?.turnItemId === turn.itemId)
-  const compactedAt = newest?.body?.presentation === 'compaction' ? newest.observedAt : null
   return {
     // Figures from before the compaction are those of the old context.
     context: tokens > 0 && window > 0 && !(used.capturedAt < compactedAt) ? { tokens, window } : null,

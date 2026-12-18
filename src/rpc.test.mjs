@@ -41,5 +41,8 @@ test('rowOf: a running turn keeps the last row until it has usage, then the last
   const estimate = { used: { kind: 'estimate', usage: { inputTokens: 2, cacheReadInputTokens: 90_000 }, capturedAt: 2000 } }
   assert.deepEqual(rowOf(running(estimate), before), { context: { tokens: 90_002, window: 400_000 }, cache: { lastAt: 2000, ttlMs: 3600_000 } })
   assert.equal(rowOf(running(estimate)).context, null)
+  // Antigravity's compaction comes before the usage of its turn.
+  const compaction = { turnScope: { turnItemId: running().latestTurn.itemId }, observedAt: 3000, body: { presentation: 'compaction' } }
+  assert.deepEqual(rowOf({ ...running(undefined), items: [compaction] }, before), { context: null, cache: { compacted: true, compactedAt: 3000 } })
   assert.equal(rowOf({ items: [] }, before), null)
 })
