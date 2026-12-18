@@ -3,34 +3,35 @@ import { createPrivateKey, generateKeyPairSync, sign } from 'node:crypto'
 import { dataDir } from './cache.mjs'
 
 const LABEL = 'Context Weather'
-const TIMEOUT_MS = 4000
+// Generous: a device whose offer came too late for us would stay in Orca as an unused link.
+const TIMEOUT_MS = 30_000
 
 // Why there is no device, until the next start: a refused one was revoked by the user, and a failed try leaves a notice in Orca each time.
 let given
 
+// Where Orca's WebSocket is now. Read anew each time: another start, or opening the port to the network, can move it.
+function endpointOf(c) {
+  const at = new URL(c.readMetadata(dataDir()).transports.find(t => t.kind === 'websocket')?.endpoint ?? 'ws://none')
+  if (!at.port) throw new Error('it has no WebSocket')
+  return `ws://${at.hostname === '0.0.0.0' ? '127.0.0.1' : at.hostname}:${at.port}`
+}
+
 // How to reach this machine's Orca (as `open` takes it). `secrets`: { get(), set(value) } of the plugin's encrypted store.
 export async function hereConnection(c, secrets, open) {
   if (given) throw given
-  const meta = c.readMetadata(dataDir())
-  const at = new URL(meta.transports.find(t => t.kind === 'websocket')?.endpoint ?? 'ws://none')
-  if (!at.port) throw new Error('it has no WebSocket')
-  const everywhere = at.hostname === '0.0.0.0'
-  const endpoint = `ws://${everywhere ? '127.0.0.1' : at.hostname}:${at.port}`
   let device = await secrets.get()
-  if (!device?.deviceId) {
-    // Orca opens its port to the network, for good, when it makes a device this way. Only the user may decide that.
-    if (!everywhere) throw new Error('it takes connections from this machine only, and making a device would open it to the network')
-    device = await makeDevice(c, secrets, open, meta, endpoint).catch(err => { throw (given = err) })
-  }
+  if (!device?.deviceId) device = await makeDevice(c, secrets, open).catch(err => { throw (given = err) })
   return {
-    endpoint, hostPublicKeyB64: device.host,
+    endpoint: endpointOf(c), hostPublicKeyB64: device.host,
     credential: { kind: 'device-key', deviceId: device.deviceId, sign: async message => sign(null, message, createPrivateKey(device.key)) },
     refused: () => { given = new Error('its device "Context Weather" was revoked; remove the plugin and install it again to make another') },
   }
 }
 
 // What `orca pair` does, then a key of its own in place of the pairing's token: only a key's device can have a name.
-async function makeDevice(c, secrets, open, meta, endpoint) {
+// Orca opens its port to the network for this, and keeps it open while the device exists: the owner's decision, told in the README.
+async function makeDevice(c, secrets, open) {
+  const meta = c.readMetadata(dataDir())
   const call = async (method, params) => {
     const reply = await c.sendRequest(meta, method, params, TIMEOUT_MS)
     if (!reply.ok) throw new Error(`${method}: ${reply.error?.code ?? 'failed'}`)
@@ -48,7 +49,7 @@ async function makeDevice(c, secrets, open, meta, endpoint) {
   let link
   try {
     const { deviceToken, publicKeyB64: host } = c.readOffer(offer.pairingUrl)
-    link = open(c, { endpoint, hostPublicKeyB64: host, credential: { kind: 'token', deviceToken } })
+    link = open(c, { endpoint: endpointOf(c), hostPublicKeyB64: host, credential: { kind: 'token', deviceToken } })
     await link.ready
     const { deviceId } = await link.call('pairing.registerDeviceKey', {
       devicePublicKeyB64: Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64'),

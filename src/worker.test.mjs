@@ -38,9 +38,9 @@ transcript('n1', answer(ago(10), 84_000))
 transcript('n2', answer(ago(10), 4000))
 transcript('n3', answer(ago(20), 1000), { type: 'system', subtype: 'compact_boundary', timestamp: new Date(ago(5)) })
 
-// Starts the worker at t0 with a workspace in focus, its device already made. look() focuses another and returns what the bar shows then;
+// Starts the worker at t0 with a workspace in focus, its device already made (`device`, as the secret store has it). look() focuses another and returns what the bar shows then;
 // after() sends what changed on an Orca, wait() lets time pass. `drawn` is every text drawn since the last look().
-function start(t, focused) {
+function start(t, focused, device = '{"deviceId":"d"}') {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: t0 })
   const items = {}, drawn = []
   let changed
@@ -49,7 +49,8 @@ function start(t, focused) {
     host: { call: async (method, item) => {
       if (method === 'workspace.readContext') return { workspaceId: focused.id }
       if (method === 'workspace.list') return { workspaces: [one, two, focused] }
-      if (method === 'secrets.get') return { value: '{"deviceId":"d"}' }
+      if (method === 'secrets.get') return { value: device }
+      if (method === 'secrets.set') return (device = item.value)
       items[item.id] = item
       if (item.visible) drawn.push(item.text)
     } },
@@ -166,6 +167,20 @@ test('when Orca refuses, nothing shows until it takes it again, and why is logge
     ["This machine's Orca not followed: session.tabs.subscribe: method_not_found"]])
   delete here.fails
   assert.equal(await wait(10_000), '☀ Clear 21% ◕ Cache 49m')
+})
+
+test("on an Orca closed to the network the plugin makes its device, and follows the chat through the port's moves", async t => {
+  t.mock.method(console, 'error', () => {})
+  here.host = '127.0.0.1'
+  const { port } = here, { shown, wait } = start(t, one, null)
+  assert.equal(await shown(), '☀ Clear 21% ◕ Cache 50m')
+  assert.equal(here.port, port + 1)
+  // Cut off and bound elsewhere again, as by the user's next pairing.
+  here.port++
+  here.socket.emit('close', 1006)
+  assert.equal(await shown(), '')
+  assert.equal(await wait(10_000), '☀ Clear 21% ◕ Cache 49m')
+  assert.equal(here.subs.size, 2)
 })
 
 test("a workspace this machine's Orca doesn't know is looked for on the servers", async t => {

@@ -31,22 +31,23 @@ function answer(orca, method, params, pushed) {
     : method === 'agentSession.subscribe' && pushed ? { type: 'batch', batch: { items: pages[params.sessionId].items }, latestTurn: pages[params.sessionId].latestTurn, contextUsage: live[params.sessionId] }
     : method === 'agentSession.subscribe' ? { type: 'snapshot', page: pages[params.sessionId] }
     : method.endsWith('.unsubscribe') ? { ok: orca.subs.delete(params.subscriptionId) }
+    : method === 'pairing.registerDeviceKey' ? { deviceId: 'keyed' }
     : method === 'agentSession.history' ? { page: pages[params.sessionId], providerSession: { id: native[params.sessionId] } }
     : method === 'agentSession.options' && options ? { contextUsage: { current: options[params.sessionId] } }
     : null
   return result ? { ok: true, result } : { ok: false, error: { code: fails ?? 'method_not_found', message: 'SECRET chat text' } }
 }
 
-// Puts the client modules under `resources` and returns what they reach, to fill per test: `here`, this machine's Orca (as answer takes it),
+// Puts the client modules under `resources` and returns what they reach, to fill per test: `here`, this machine's Orca (as answer takes it, with the `host` and `port` its WebSocket is bound to),
 // `servers`, the saved ones, each the same with { id, state: 'on' | 'off' | 'silent' | 'mute' (sends no pings) | 'refuses' (the pairing) },
 // and `push(orca)`, which sends every subscription what changed.
 // Nothing is encrypted, so Orca's real handshake is not covered: look at a real Orca for that.
 export function fakeOrcas(resources) {
-  const servers = [], here = { state: 'on' }
+  const servers = [], here = { state: 'on', host: '0.0.0.0', port: 1 }
   class WebSocket extends EventEmitter {
     constructor(endpoint) {
       super()
-      const orca = this.orca = endpoint === 'ws://127.0.0.1:1' ? here : servers.find(s => s.id === endpoint)
+      const orca = this.orca = endpoint === 'ws://127.0.0.1:' + here.port ? here : servers.find(s => s.id === endpoint) ?? { state: 'off' }
       orca.socket = this
       orca.subs = new Map()
       if (orca.state === 'off') this.later('error', new Error('ECONNREFUSED'))
@@ -67,12 +68,22 @@ export function fakeOrcas(resources) {
   const push = orca => { for (const [id, { method, params }] of orca.subs) orca.socket.later('message', JSON.stringify({ id, ...answer(orca, method, params, true) })) }
   globalThis.fakeOrca = {
     WebSocket,
-    readMetadata: dataDir => dataDir === process.env.ORCA_USER_DATA_PATH && { transports: [{ kind: 'websocket', endpoint: 'ws://0.0.0.0:1' }] },
+    readMetadata: dataDir => dataDir === process.env.ORCA_USER_DATA_PATH && { transports: [{ kind: 'websocket', endpoint: `ws://${here.host}:${here.port}` }] },
+    // Making an offer binds the WebSocket anew, open to the network: its clients are cut off, and here the port moves too.
+    sendRequest: async (_, method) => {
+      if (method === 'pairing.createOffer' && here.host !== '0.0.0.0') {
+        Object.assign(here, { host: '0.0.0.0', port: here.port + 1 })
+        here.socket?.later('close', 1006)
+      }
+      return { ok: true, result: method === 'pairing.listDevices' ? { devices: [] } : { available: true, pairingUrl: 'url', deviceId: 'row' } }
+    },
+    decodePairingOffer: () => ({ deviceToken: 'token', publicKeyB64: 'host' }),
+    encodeDeviceProofMessage: (_, hash) => hash,
     environmentStoreRunsInline: () => true,
     listEnvironments: async dataDir => (dataDir === process.env.ORCA_USER_DATA_PATH ? servers : []).map(({ id }) => ({ id })),
     resolveRemoteConnection: async (_, __, id) => ({ endpoint: id }),
     createRemoteRuntimeClientHandshake: () => ({
-      helloText: () => 'hello', sealAuth: async () => 'auth', classifyAuthReply: kind => ({ kind }), channel: { sealText: text => text },
+      helloText: () => 'hello', transcriptHashB64: () => '', sealAuth: async () => 'auth', classifyAuthReply: kind => ({ kind }), channel: { sealText: text => text },
     }),
     readSealedFrame: data => data,
     acceptSealedReady: (_, frame) => frame === 'ready' && 'accepted',

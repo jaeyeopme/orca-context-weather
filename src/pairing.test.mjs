@@ -8,6 +8,7 @@ const signed = (text, publicKeyB64, signature) => verify(null, text,
   createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(publicKeyB64, 'base64').toString('base64url') }, format: 'jwk' }), signature)
 
 // A fresh copy of the module, as after a start of the worker, against a fake Orca. `calls` is what it was asked to do.
+// An offer opens its port to the network, here on another port, as when the one it had is taken meanwhile.
 async function setUp({ endpoint = 'ws://0.0.0.0:6768', devices = [], registers = true, saved } = {}) {
   const { hereConnection } = await import('./pairing.mjs?' + Math.random())
   const calls = [], store = { device: saved }, registered = {}
@@ -15,6 +16,7 @@ async function setUp({ endpoint = 'ws://0.0.0.0:6768', devices = [], registers =
     readMetadata: () => ({ transports: [{ kind: 'unix' }, { kind: 'websocket', endpoint }] }),
     sendRequest: async (_, method, params) => {
       calls.push(method)
+      if (method === 'pairing.createOffer' && endpoint.includes('127.0.0.1')) endpoint = 'ws://0.0.0.0:6770'
       return { ok: true, result: method === 'pairing.listDevices' ? { devices }
         : method === 'pairing.createOffer' ? (assert.equal(params.scope, 'runtime'), { available: true, pairingUrl: 'url', deviceId: 'row' }) : { params } }
     },
@@ -22,6 +24,7 @@ async function setUp({ endpoint = 'ws://0.0.0.0:6768', devices = [], registers =
     proof: message,
   }
   const open = (_, connection) => {
+    assert.equal(connection.endpoint, endpoint.replace('0.0.0.0', '127.0.0.1'))
     assert.deepEqual(connection.credential, { kind: 'token', deviceToken: 'token' })
     return { ready: Promise.resolve(), close() {}, transcript: () => transcript, call: async (method, params) => {
       calls.push(method)
@@ -48,12 +51,13 @@ test('a device named Context Weather is made once, then signs in with its own ke
   }
 })
 
-test("no device is made where that would open Orca's port to the network, but one there is used", async () => {
+test("a device is also made where Orca's port was closed to the network, and follows the port; one there is used as it is", async () => {
   const { connect, calls } = await setUp({ endpoint: 'ws://127.0.0.1:6768' })
-  await assert.rejects(connect(), /open it to the network/)
-  assert.deepEqual(calls, [])
+  assert.equal((await connect()).endpoint, 'ws://127.0.0.1:6770')
+  assert.deepEqual(calls, ['pairing.listDevices', 'pairing.createOffer', 'pairing.registerDeviceKey'])
   const made = await setUp({ endpoint: 'ws://127.0.0.1:6768', saved: { key: 'k', host: 'host', deviceId: 'keyed' } })
   assert.equal((await made.connect()).endpoint, 'ws://127.0.0.1:6768')
+  assert.deepEqual(made.calls, [])
 })
 
 test("the user's own unused link is left alone", async () => {
