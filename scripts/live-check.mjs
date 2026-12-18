@@ -4,6 +4,6 @@ import { openChats, sessionCache, contextFill, render } from '../src/cache.mjs'
 
 for (const chat of await openChats()) {
   const cache = sessionCache(chat)
-  console.log(chat.title, '→', Object.values(render({ context: contextFill(chat.usage, cache), cache }, Date.now()))
+  console.log(chat.title, '→', Object.values(render({ agent: chat.agent, context: contextFill(chat.usage, cache), cache }, Date.now()))
     .filter(i => i.visible).map(i => i.text).join(' '))
 }

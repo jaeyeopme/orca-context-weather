@@ -26,7 +26,7 @@ export default function activate(orca) {
       const workspace = focusedId && { ...workspaces.find(w => w.id === focusedId), id: focusedId }
       let rows = chatsIn(await openChats(), workspace).map(c => {
         const cache = sessionCache(c)
-        return { context: contextFill(c.usage, cache), cache }
+        return { agent: c.agent, context: contextFill(c.usage, cache), cache }
       })
       // shortcut: a paired server's workspace is not in workspace.list, but some local `folder:…` ones aren't either or have no host there, so without a chat those ask the servers too; skip them when Orca names their host.
       if (!rows.length && focusedId && workspace.hostId !== 'local') {

@@ -120,6 +120,29 @@ test('chatsIn: the exact workspace id, for a git worktree the same folder but no
   assert.deepEqual(titles(undefined), [])
 })
 
+test('an Antigravity chat: context from Orca\'s estimate, none from before a compaction, no cache item', async () => {
+  const db = join(tempDir(), 'orca.db'), agy = { provider: 'antigravity' }
+  const estimate = inputTokens => used({ kind: 'estimate', usage: { inputTokens, outputTokens: 0 }, capturedAt: t0 }, 1_000_000)
+  const compaction = "'" + JSON.stringify({ body: { kind: 'status', presentation: 'compaction' } }) + "'"
+  makeDb(db, `
+    insert into agent_session_records values ('s1', 'n1', ${record('open', agy)}), ('s2', 'n2', ${record('compacted', agy)}), ('s3', 'n3', ${record('claude')});
+    insert into agent_session_tabs values ('t1', 's1', 0), ('t2', 's2', 1), ('t3', 's3', 2);
+    insert into journal_chat_state values ('s1', 'e'), ('s2', 'e'), ('s3', 'e');
+    insert into journal_items values
+      ('s1', 'e', 1, 1, 0, 0, 0, ${compaction}), ('s1', 'e', 2, 2, 0, 1, 0, ${estimate(300_000)}),
+      ('s2', 'e', 1, 1, 0, 1, 0, ${estimate(300_000)}), ('s2', 'e', 2, 2, 0, 0, 0, ${compaction}),
+      ('s3', 'e', 1, 1, 0, 1, 0, ${estimate(300_000)}), ('s3', 'e', 2, 2, 0, 0, 0, ${compaction});`)
+  const chats = await openChats(db)
+  const shown = chat => {
+    const cache = sessionCache(chat)
+    return plain(render({ agent: chat.agent, context: contextFill(chat.usage, cache), cache }, t0))
+  }
+  assert.deepEqual(chats.slice(0, 2).map(shown), ['☂ Showers 59%', ''])
+  assert.equal(sessionCache(chats[0]).lastAt, t0)
+  // Claude's compaction is told by its transcript, which keeps the window.
+  assert.equal(chats[2].usage.window.tokens, 1_000_000)
+})
+
 test('latestOf: the last response or compaction wins', () => {
   const used = { cache: { lastAt: 5 } }, compacted = { cache: { compacted: true, compactedAt: 6 } }, fresh = { cache: null }
   assert.equal(latestOf([fresh, used, compacted]), compacted)

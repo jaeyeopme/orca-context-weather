@@ -1,4 +1,4 @@
-// Prompt cache state of open Orca chats, read from Orca's session DB and Claude Code's transcripts.
+// Context and prompt cache of open Orca chats, read from Orca's session DB and, for Claude, Claude Code's transcripts.
 import { existsSync, openSync, readSync, fstatSync, closeSync, readdirSync, statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
@@ -12,22 +12,27 @@ export const dataDir = (platform = process.platform, env = process.env, home = h
   : join(env.XDG_CONFIG_HOME || join(home, '.config'), 'orca')
 export const DB = join(dataDir(), 'agent-session-domain.db')
 const HOUR = 3600_000
+export const AGENTS = ['claude', 'antigravity']
+// shortcut: agy's own compaction limit (max_token_limit in its checkpoint config) for the Gemini 4 models; Orca reports the model's 1M. Read it per chat if a model with another limit matters.
+const AGY_COMPACTS_AT = 512_000
 const TAIL_BYTES = 512 * 1024
 // shortcut: gives up past 32MB from the end (shows plain "cache cold"); read the whole file if that turns up.
 const MAX_TAIL_BYTES = 32 * 1024 * 1024
 
-// shortcut: reads Orca's internal DB (open tabs → Claude session id); breaks if Orca changes its schema.
+// shortcut: reads Orca's internal DB (open tabs → the agent's session id); breaks if Orca changes its schema.
 const QUERY = `select r.adopted_native_id as id,
   json_extract(r.record_json, '$.provider') as agent,
   json_extract(r.record_json, '$.conversationName') as title,
   json_extract(r.record_json, '$.accountHome.path') as home,
   json_extract(r.record_json, '$.location.workspaceId') as workspaceId,
-  -- The context of the newest turn with a window (a running one can still lack it), none from before a /clear.
+  -- The context of the newest turn with a window (a running one can still lack it), none from before a /clear,
+  -- nor from before an Antigravity compaction, which no transcript tells of.
   (select json_extract(i.payload_json, '$.body.contextUsage')
      from journal_items i join journal_chat_state c on c.session_id = i.session_id and c.epoch = i.epoch
      where i.session_id = r.session_id and i.hidden = 0 and i.context_window = 1
        and i.sequence > coalesce((select max(x.sequence) from journal_items x
-         where x.session_id = i.session_id and x.epoch = i.epoch and x.hidden = 0 and x.context_clear = 1), -1)
+         where x.session_id = i.session_id and x.epoch = i.epoch and x.hidden = 0 and (x.context_clear = 1
+           or (x.kind = 'status' and json_extract(r.record_json, '$.provider') = 'antigravity' and json_extract(x.payload_json, '$.body.presentation') = 'compaction'))), -1)
      order by i.ordinal desc limit 1) as usage
 from agent_session_records r where r.session_id in (select session_id from agent_session_tabs)`
 
@@ -35,7 +40,7 @@ from agent_session_records r where r.session_id in (select session_id from agent
 export async function openChats(db = DB) {
   const conn = new DatabaseSync(db, { readOnly: true })
   try {
-    return conn.prepare(QUERY).all().filter(r => r.id && r.agent === 'claude').map(r => ({ ...r, usage: JSON.parse(r.usage) }))
+    return conn.prepare(QUERY).all().filter(r => r.id && AGENTS.includes(r.agent)).map(r => ({ ...r, usage: JSON.parse(r.usage) }))
   } finally { conn.close() }
 }
 
@@ -102,6 +107,11 @@ export function contextFill(usage, cache) {
 const read = new Map()
 
 export function sessionCache(chat) {
+  // Antigravity: Orca's report is the only source, always an estimate.
+  if (chat.agent === 'antigravity') {
+    const used = chat.usage?.used
+    return used ? { lastAt: used.capturedAt, tokens: Object.values(used.usage ?? {}).reduce((a, b) => a + b, 0) } : null
+  }
   const file = findTranscript(chat)
   if (!file) return null
   const { size, mtimeMs } = statSync(file)
@@ -163,11 +173,14 @@ export function render(row, now) {
   if (!row) return { context: hidden, cache: hidden }
   let context = hidden
   if (row.context) {
-    const { tokens, window } = row.context
+    const { tokens } = row.context
+    const window = row.agent === 'antigravity' ? Math.min(row.context.window, AGY_COMPACTS_AT) : row.context.window
     const percent = Math.round((tokens / window) * 100)
     const f = FORECAST.find(b => percent < b.upTo)
     context = { visible: true, text: `${f.icon}${GAP}${f.word} ${percent}%`, tone: 'accent', tooltip: `${short(tokens)} / ${short(window)} of context` }
   }
+  // Gemini's implicit cache has no set lifetime (seen gone after 10 minutes and alive after 30), so a countdown would be made up.
+  if (row.agent === 'antigravity') return { context, cache: hidden }
   const expiresAt = row.cache?.lastAt ? row.cache.lastAt + row.cache.ttlMs : null
   const left = expiresAt === null ? -1 : expiresAt - now
   // Never '': Orca shows the plugin name for an empty tooltip.

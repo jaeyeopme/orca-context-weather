@@ -111,6 +111,16 @@ test("a server's Claude chat shows beside a new one without usage, while other s
   assert.equal(await start(t, one).look(ws), '☁ Cloudy 25% ◕ Cache 50m')
 })
 
+test("a server's Antigravity chat shows its context alone, and is asked again only after an update", async t => {
+  const ws = { id: 'r::agy' }, agent = chat(ws, 'agy', { agent: 'antigravity' }), done = estimate(100_000)
+  done.window = { tokens: 400_000 }
+  serve({ id: 'agy', state: 'on', agents: [agent], pages: { agy: { items: [], latestTurn: { itemId: 't', turn: { state: 'completed', contextUsage: done } } } } })
+  const { look } = start(t, one)
+  assert.equal(await look(ws), '☁ Cloudy 25%')
+  assert.equal(await look(ws), '☁ Cloudy 25%')
+  assert.deepEqual(servers[0].asked, ['agent.list', 'agentSession.history', 'agent.list'])
+})
+
 test("a server chat keeps its figures when a turn starts, then follows the turn's estimate", async t => {
   const ws = { id: 'r::turn' }, agent = chat(ws, 'turn'), pages = { turn: page(100_000, ago(10)) }
   serve({ id: 'b', state: 'on', agents: [agent], pages })

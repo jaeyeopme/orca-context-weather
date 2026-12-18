@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { dataDir } from './cache.mjs'
+import { AGENTS, dataDir } from './cache.mjs'
 
 const HOUR = 3600_000
 // Without these the server refuses chat methods.
@@ -145,7 +145,7 @@ export const remembered = workspaceId => last.get(workspaceId)?.rows
 // What tells that idle chats are as they were, null while any chat is mid-turn, where the fill moves without updatedAt.
 export const stampOf = chats => chats.every(a => a.state === 'done') ? chats.map(a => a.orcaSessionId + '@' + a.updatedAt).join() : null
 
-// Rows of the Claude chats open in a workspace on a paired server, [] when no server in reach has it.
+// Rows of the chats open in a workspace on a paired server, [] when no server in reach has it.
 export async function remoteRows(workspaceId) {
   const c = client()
   const envs = await c.listEnvironments(c.userData)
@@ -159,7 +159,7 @@ export async function remoteRows(workspaceId) {
 async function rowsOn(c, env, workspaceId) {
   const call = await link(c, env)
   const { agents } = await call('agent.list', { worktreeId: workspaceId })
-  const chats = agents.filter(a => a.kind === 'chat' && a.agent === 'claude' && a.orcaSessionId)
+  const chats = agents.filter(a => a.kind === 'chat' && AGENTS.includes(a.agent) && a.orcaSessionId)
   if (!chats.length) throw new Error('no chat of this workspace here')
   const stamp = stampOf(chats), before = last.get(workspaceId)
   if (stamp && before?.stamp === stamp) return before.rows
@@ -177,10 +177,11 @@ async function rowsOn(c, env, workspaceId) {
   const rows = pages.map((page, i) => {
     const id = chats[i].orcaSessionId, row = rowOf(page, known.get(id))
     known.set(id, row)
-    return row
+    return row && { ...row, agent: chats[i].agent }
   }).filter(Boolean)
   // updatedAt is the end of the last turn, whose report comes ~0.1 s later: without it the next tick asks again.
-  const reported = pages.every(page => page?.latestTurn?.turn?.contextUsage?.used?.kind === 'report')
+  // Antigravity never gets one, its estimate is final.
+  const reported = pages.every((page, i) => page?.latestTurn?.turn?.contextUsage?.used?.kind === (chats[i].agent === 'antigravity' ? 'estimate' : 'report'))
   last.set(workspaceId, { rows, stamp: reported && stamp })
   return rows
 }

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Orca plugin (`local.context-weather`): shows the focused workspace's Claude chat in the status bar as
+Orca plugin (`local.context-weather`): shows the focused workspace's Claude or Antigravity chat in the status bar as
 `☀ Clear 21%  ◕ Cache 59m`.
 
 ## How it fits together
@@ -20,6 +20,9 @@ No build step and no dependencies: plain ESM run by Orca as a trusted worker (`o
   Not a public API; the query is in `src/cache.mjs`. A turn gets its report at the end, but a window that changed (another model, a restarted chat) while it runs, so the window is that of the newest turn that has one, as Orca reads it too.
 - Cache countdown: Claude Code transcripts `~/.claude/projects/*/<session id>.jsonl` (last main-thread usage but not the `<synthetic>` records Claude Code adds itself, mostly tool calls made inside a script, TTL from `cache_creation.ephemeral_1h/5m`, `compact_boundary`). A transcript is read again only when its size or mtime changed.
   Managed accounts keep their home under Orca's claude-profiles, but transcripts can be in ~/.claude, so both are searched.
+- Antigravity (agy) chats: Orca's report alone, always `estimate` (within about 2% of agy's own count in the 8 chats measured 2026-12-18), also after the turn. A compaction is a `status` item in the journal.
+  No cache item: agy uses Gemini's implicit cache, which Google documents as best effort up to 24 h. In this Mac's agy chats (2026-12-18) the cache still hit after a 5-10 min pause 15 of 16 times, after 10-20 min 4 of 5, after 30-60 min 1 of 3.
+  The fill counts against 512k, not the 1M window Orca reports: `max_token_limit` in agy's checkpoint config, also in each Gemini 4 call it records. No chat here has reached it yet.
 - Chats on a paired server (bots): no plugin API reaches them, so `src/remote.mjs` loads Orca's own client modules from `process.resourcesPath + /app.asar.unpacked/out` and calls `agent.list`, `agentSession.history` (tail) and once a turn `agentSession.options` on each saved environment. It keeps one WebSocket per server (hello, E2EE ready, token auth, then calls; closed after 60 s unused): a refresh is ~40 ms, against ~90 ms per call with Orca's one-shot sender (`sendRemoteRuntimeRequestOnSocket`), which dials every time. The worker first draws the rows it last had for the workspace (`remembered`), and `agentSession.history` is skipped while every chat is `done` with the same `updatedAt` (`stampOf`) and had its report: `updatedAt` is the end of the turn, the report comes ~0.1 s after it. All saved servers are asked at once and the first that has the workspace's chats wins, so one that is off doesn't hide the rest. The reply has Orca's context report and its `capturedAt` (the cache start, or the turn's `completedAt` when that is earlier; a turn with `outcome` `failure`, or under 0.5 s as a command that asks the model nothing, keeps the chat's last cache), a `compaction` status item (cold only while it is the last of its turn), but no TTL. A running turn has no usage for its first seconds, where `rowOf` keeps the chat's last row, then an estimate without the window, which only the chat's options have (`contextUsage.current`). Never log a reply: it holds chat text. Don't use the `orca` CLI for this (130 MB per call).
 - SSH hosts, WSL and recipe VMs (read in Orca 1.4.302's code, not run): Orca opens no chat tab on them directly, it sets up its own server there, which is then a saved environment like a paired one.
 - Oldest Orca, `engines.orca`: 1.4.262. The DB came with 1.4.261, the `agent.list` a server has to answer with 1.4.262; both seen working on 1.4.262, with made-up chats.

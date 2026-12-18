@@ -26,7 +26,8 @@ export function makeDb(file, inserts) {
     create table agent_session_records (session_id text, adopted_native_id text, record_json text);
     create table agent_session_tabs (tab_id text, session_id text, position int);
     create table journal_chat_state (session_id text, epoch text);
-    create table journal_items (session_id text, epoch text, ordinal int, sequence int, hidden int, context_window int, context_clear int, payload_json text);
+    create table journal_items (session_id text, epoch text, ordinal int, sequence int, hidden int, context_window int, context_clear int, payload_json text,
+      kind text generated always as (json_extract(payload_json, '$.body.kind')) virtual);
     ${inserts}`)
   conn.close()
 }

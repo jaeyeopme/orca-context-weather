@@ -4,7 +4,7 @@
 
 ![Context Weather: a glance, not a dashboard. The five forecasts: Clear under 25%, Cloudy from 25%, Showers from 50%, Storm from 75%, Compact soon from 90%. Below, the status bar text: Showers 62%, Cache 28m](docs/cover.png)
 
-Context Weather answers two questions about the Claude chat you're in: how full is the context, and is the prompt cache still warm? It does that with two small items in [Orca](https://github.com/stablyai/orca)'s status bar. No panel, no charts, no cost reports, nothing to configure.
+Context Weather answers two questions about the Claude or Antigravity (agy) chat you're in: how full is the context, and is the prompt cache still warm? It does that with two small items in [Orca](https://github.com/stablyai/orca)'s status bar. No panel, no charts, no cost reports, nothing to configure.
 
 I made it because I wanted to know when to compact, not study my token usage.
 
@@ -16,8 +16,8 @@ I made it because I wanted to know when to compact, not study my token usage.
 
 It follows the focused workspace; with several chats open there, it shows the latest.
 
-- **Context**: how full the context window is, as a forecast (☀︎ Clear, ☁︎ Cloudy, ☂︎ Showers, ☇︎ Storm, ↯︎ Compact soon). Hover for the token counts.
-- **Cache**: time left before the prompt cache expires. The pie empties as it runs out (◕ ◑ ◔); once cold it reads `❄︎ Cache cold since 18:10` (after a day the date, `since Dec 3`), and the next message re-reads the whole context.
+- **Context**: how full the context window is, as a forecast (☀︎ Clear, ☁︎ Cloudy, ☂︎ Showers, ☇︎ Storm, ↯︎ Compact soon). Hover for the token counts. For Antigravity it counts up to 512k, where agy compacts by itself, not the model's 1M window.
+- **Cache**: time left before the prompt cache expires. The pie empties as it runs out (◕ ◑ ◔); once cold it reads `❄︎ Cache cold since 18:10` (after a day the date, `since Dec 3`), and the next message re-reads the whole context. Claude only: Gemini's cache has no set lifetime to count down, so an Antigravity chat shows its context alone.
 
 ## Install
 
@@ -34,7 +34,7 @@ The plugin runs as a trusted worker (its own Node.js process, with your user acc
 - Orca's session database, `agent-session-domain.db` in Orca's data folder (`~/Library/Application Support/orca` on macOS, `%APPDATA%\orca` on Windows, `~/.config/orca` on Linux), read-only with Node's built-in SQLite: which chats are open and Orca's last context report. This is not a public API and can break when Orca changes its schema.
 - Claude Code transcripts, `~/.claude/projects/*/<session id>.jsonl`, or the same in the folder of an account Orca manages: the last response's time, token counts and cache TTL.
 
-When the focused workspace has no chat on this machine and Orca doesn't list it as a local one, it also asks your paired Orca servers (the ones saved under Settings) for that workspace's chats, over Orca's own pairing connection: one connection per server kept open while such a workspace is in view, and a read request every 5 s on it for the chat list, plus one per chat for the tail of Orca's journal when one of them is mid-turn, has changed or has no context report yet, and one per answer for the chat's options, which hold the size of its window. This uses the client modules shipped inside Orca and your saved pairing, which the `workspace:read` grant does not mention; it is not a public API either, and when it breaks only the server chats disappear (`orca plugin logs jaeyeopme.context-weather` tells when the modules could not be loaded). For those chats the cache is assumed to last 1 hour.
+When the focused workspace has no chat on this machine and Orca doesn't list it as a local one, it also asks your paired Orca servers (the ones saved under Settings) for that workspace's chats, over Orca's own pairing connection: one connection per server kept open while such a workspace is in view, and a read request every 5 s on it for the chat list, plus one per chat for the tail of Orca's journal when one of them is mid-turn, has changed or has no context report yet, and one per answer for the chat's options, which hold the size of its window. This uses the client modules shipped inside Orca and your saved pairing, which the `workspace:read` grant does not mention; it is not a public API either, and when it breaks only the server chats disappear (`orca plugin logs jaeyeopme.context-weather` tells when the modules could not be loaded). For those Claude chats the cache is assumed to last 1 hour.
 
 Nothing is written, and nothing is sent anywhere but those requests to your own servers.
 
