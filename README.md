@@ -39,13 +39,19 @@ This uses the client modules shipped inside Orca, not a public API: when Orca ch
 
 ### The device it adds to your Orca
 
-Orca only sends changes to a paired device, so on its first start the plugin pairs itself with the Orca on this machine, once. You'll see Orca's notice about a new remote access link. What stays:
+**Installing the plugin opens Orca's port to your network.** Orca only sends changes to a paired device, so on its first start the plugin pairs itself with the Orca on this machine, once, and for that Orca makes its port (6768 unless taken) reachable from other machines on your network, now and at every later start. Only paired devices get in. If you have paired a phone on your network or another desktop, it already was open.
 
-- Two entries in Orca's list of devices: `Context Weather`, and the `Runtime <date>` it was made from. Like any paired desktop they could do everything in Orca; the plugin only reads. The key is in the plugin's encrypted store, so this needs the OS key store (Keychain, Credential Manager, a Linux keyring).
-- While they are there, Orca keeps its port open to your network at every start, also after you removed your other devices.
-- Removing the plugin doesn't remove them: `orca pair devices` lists them, `orca pair revoke <id>` removes each.
+To undo it:
 
-It only does so when Orca's port is already open to the network, as it is once you have paired a phone or another desktop. Otherwise pairing would open it, so the plugin leaves that to you: chats on this machine then don't show, those on paired servers do.
+1. Remove the plugin: `orca plugin uninstall jaeyeopme.context-weather`.
+2. Remove its two entries, which stay after that: `orca pair devices` lists them, `Context Weather` and the `Runtime <date>` it was made from, `orca pair revoke <id>` removes each.
+3. Restart Orca. Its port is closed to the network again, unless another device you paired over the network is left.
+
+Good to know:
+
+- Orca shows its notice about a new remote access link when the device is made. Like any paired desktop the device could do everything in Orca; the plugin only reads.
+- Its key is in the plugin's encrypted store, so this needs the OS key store (Keychain, Credential Manager, a Linux keyring).
+- If you revoke the device but keep the plugin, it doesn't make another: chats on this machine then don't show, those on paired servers do. If a remote access link of yours is still unused, the plugin leaves it alone and pairs at its next start after you used or revoked it.
 
 ## Where it works
 
