@@ -1,7 +1,10 @@
 import { openChats, frontTabs, sessionCache, chatsIn, contextFill, pick, render } from './cache.mjs'
 import { remoteRows, remembered } from './remote.mjs'
 
-const EVERY_MS = 5_000
+// A tab switch has no event, so this is how long the bar can show the tab before.
+const EVERY_MS = 1_000
+// When a tick that still runs is given up on; longer than a server may take.
+const STUCK_MS = 5_000
 
 let timer = null, ticks = 0
 
@@ -14,8 +17,10 @@ const log = text => {
 
 export default function activate(orca) {
   const draw = items => Promise.all(Object.entries(items).map(([id, item]) => orca.host.call('statusBar.update', { id, ...item })))
+  let since = null
   const tick = async () => {
     const mine = ++ticks
+    since = Date.now()
     // A tick that a newer one overtook draws nothing: asking a server takes longer than reading this machine.
     const show = async rows => mine === ticks && draw(render(pick(rows), Date.now()))
     try {
@@ -46,11 +51,14 @@ export default function activate(orca) {
       const tooltip = String(err?.message ?? err)
       // Only logged, the next tick tries again: an unhandled rejection ends the worker.
       await draw({ context: { visible: false }, cache: { visible: true, text: '○ \u00A0Cache ?', tone: 'accent', tooltip } }).catch(e => log('Status bar not drawn: ' + e.message))
+    } finally {
+      if (mine === ticks) since = null
     }
   }
   orca.events.on('workspace.changed', tick)
   tick()
-  timer = setInterval(tick, EVERY_MS)
+  // Waits for a slow server: overtaken every second its answer would never be drawn.
+  timer = setInterval(() => since !== null && Date.now() - since < STUCK_MS || tick(), EVERY_MS)
 }
 
 export function deactivate() {

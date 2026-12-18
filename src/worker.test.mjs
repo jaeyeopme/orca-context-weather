@@ -84,10 +84,33 @@ test('of two chats the one compacted last shows', async t => {
 test('the chat in front shows, also when another one was used later', async t => {
   t.after(() => putInFront(dir))
   const { look } = start(t, one)
-  putInFront(dir, 't1', 't2')
+  putInFront(dir, ['t1', 't2'], 't3')
   assert.equal(await look(two), '◕ Cache 50m')
-  putInFront(dir, 't1', 't3')
+  putInFront(dir, ['t1', 't3'], 't2')
   assert.equal(await look(two), '❄ Cache cold since ' + hhmm(ago(5)))
+})
+
+test('a tab switch shows within a second', async t => {
+  t.after(() => putInFront(dir))
+  putInFront(dir, ['t2'])
+  const { look, shown } = start(t, one)
+  assert.equal(await look(two), '◕ Cache 50m')
+  putInFront(dir, ['t3'])
+  t.mock.timers.tick(1000)
+  await settled()
+  assert.equal(shown(), '❄ Cache cold since ' + hhmm(ago(5)))
+})
+
+test("a server's chat in front shows, also right after a switch while all are idle", async t => {
+  const ws = { id: 'r::front' }, agy = estimate(100_000)
+  agy.window = { tokens: 400_000 }
+  serve({ id: 'front', state: 'on', front: 'c', agents: [chat(ws, 'c'), chat(ws, 'a', { agent: 'antigravity' })],
+    pages: { c: page(40_000, ago(10)), a: { items: [], latestTurn: { itemId: 't', turn: { state: 'completed', contextUsage: agy } } } } })
+  const { look } = start(t, one)
+  assert.equal(await look(ws), '☀ Clear 10% ◕ Cache 50m')
+  servers[0].front = 'a'
+  assert.equal(await look(ws), '☁ Cloudy 25%')
+  assert.equal(servers[0].asked.filter(m => m === 'agentSession.history').length, 2)
 })
 
 test("without Orca's layout the chat used last shows", async t => {
@@ -136,7 +159,7 @@ test("a server's Antigravity chat shows its context alone, and is asked again on
   const { look } = start(t, one)
   assert.equal(await look(ws), '☁ Cloudy 25%')
   assert.equal(await look(ws), '☁ Cloudy 25%')
-  assert.deepEqual(servers[0].asked, ['agent.list', 'agentSession.history', 'agent.list'])
+  assert.deepEqual(servers[0].asked, ['agent.list', 'session.tabs.list', 'agentSession.history', 'agent.list', 'session.tabs.list'])
 })
 
 test("a server chat keeps its figures when a turn starts, then follows the turn's estimate", async t => {
@@ -212,7 +235,7 @@ test("an idle server chat's history is asked for again only after it changed", a
   const { look } = start(t, one)
   await look(ws)
   await look(ws)
-  assert.deepEqual(servers[0].asked, ['agent.list', 'agentSession.history', 'agent.list'])
+  assert.deepEqual(servers[0].asked, ['agent.list', 'session.tabs.list', 'agentSession.history', 'agent.list', 'session.tabs.list'])
   agent.updatedAt = 2
   pages.idle = page(200_000, ago(0))
   assert.equal(await look(ws), '☂ Showers 50% ◕ Cache 60m')

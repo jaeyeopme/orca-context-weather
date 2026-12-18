@@ -31,9 +31,13 @@ const QUERY = `select r.adopted_native_id as id,
   (select json_extract(i.payload_json, '$.body.contextUsage')
      from journal_items i join journal_chat_state c on c.session_id = i.session_id and c.epoch = i.epoch
      where i.session_id = r.session_id and i.hidden = 0 and i.context_window = 1
-       and i.sequence > coalesce((select max(x.sequence) from journal_items x
-         where x.session_id = i.session_id and x.epoch = i.epoch and x.hidden = 0 and (x.context_clear = 1
-           or (x.kind = 'status' and json_extract(r.record_json, '$.provider') = 'antigravity' and json_extract(x.payload_json, '$.body.presentation') = 'compaction'))), -1)
+       and i.sequence > max(
+         coalesce((select max(x.sequence) from journal_items x
+           where x.session_id = i.session_id and x.epoch = i.epoch and x.hidden = 0 and x.context_clear = 1), -1),
+         -- A query of its own: joined to the one above by OR neither uses an index, 13 ms instead of 0.2.
+         case json_extract(r.record_json, '$.provider') when 'antigravity' then coalesce((select max(x.sequence) from journal_items x
+           where x.session_id = i.session_id and x.epoch = i.epoch and x.hidden = 0 and x.kind = 'status'
+             and json_extract(x.payload_json, '$.body.presentation') = 'compaction'), -1) else -1 end)
      order by i.ordinal desc limit 1) as usage
 from agent_session_records r where r.session_id in (select session_id from agent_session_tabs)`
 
@@ -45,14 +49,16 @@ export async function openChats(db = DB) {
   } finally { conn.close() }
 }
 
-// Ids of the tabs in front on this machine: one per workspace, or per pane of a split one.
+// Ids of the tabs in front on this machine, one per workspace: of a split one that of the pane in use.
 // shortcut: no plugin API tells this, so it reads the layout Orca saves in the profile's DB; throws when Orca moves it or is too old to have it.
 export function frontTabs(dir = dataDir()) {
   const { activeProfileId } = JSON.parse(readFileSync(join(dir, 'orca-profile-index.json'), 'utf8'))
   const conn = new DatabaseSync(join(dir, 'profiles', activeProfileId, 'profile-state.db'), { readOnly: true })
   try {
     return new Set(conn.prepare(`select json_extract(g.value, '$.activeTabId') as tab from profile_state_document_parts p, json_each(p.payload) g
-      where p.domain = 'workspaceSession' and p.part_key like '["tabGroups",%'`).all().map(r => r.tab))
+      where p.domain = 'workspaceSession' and p.part_key like '["tabGroups",%'
+        and json_extract(g.value, '$.id') = coalesce((select json_extract(a.payload, '$') from profile_state_document_parts a
+          where a.domain = p.domain and a.part_key = json_array('activeGroupIdByWorktree', json_extract(g.value, '$.worktreeId'))), json_extract(g.value, '$.id'))`).all().map(r => r.tab))
   } finally { conn.close() }
 }
 

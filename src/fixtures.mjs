@@ -32,15 +32,16 @@ export function makeDb(file, inserts) {
   conn.close()
 }
 
-// Orca's profile with `tabs` in front, each in a workspace of its own. Called again it replaces them.
-export function putInFront(dir, ...tabs) {
+// Orca's profile with `tabs` in front, each in a workspace of its own whose other pane has `beside` in front. Called again it replaces them.
+export function putInFront(dir, tabs = [], beside = 'none') {
   mkdirSync(join(dir, 'profiles/p'), { recursive: true })
   writeFileSync(join(dir, 'orca-profile-index.json'), '{"activeProfileId":"p"}')
   const conn = new DatabaseSync(join(dir, 'profiles/p/profile-state.db'))
   conn.exec(`
     create table if not exists profile_state_document_parts (domain text, part_key text, payload text);
     delete from profile_state_document_parts;
-    ${tabs.map(id => `insert into profile_state_document_parts values ('workspaceSession', ${q(['tabGroups', 'w-' + id])}, ${q([{ id: 'g', activeTabId: id }])});`).join('')}`)
+    ${tabs.map(id => `insert into profile_state_document_parts values ('workspaceSession', ${q(['tabGroups', 'w-' + id])}, ${q([{ id: 'g0', worktreeId: 'w-' + id, activeTabId: beside }, { id: 'g', worktreeId: 'w-' + id, activeTabId: id }])}),
+      ('workspaceSession', ${q(['activeGroupIdByWorktree', 'w-' + id])}, '"g"');`).join('')}`)
   conn.close()
 }
 
@@ -54,7 +55,7 @@ const MODULES = [
 
 // Puts the client modules under `resources` and returns the saved servers, to fill per test:
 // { id, state: 'on' | 'off' | 'silent' | 'drops' (closes after a reply), agents: agent.list's reply, pages: session id → history page,
-//   windows: session id → the window its options name, without it the server refuses them as an older one might }.
+//   front: the session id of the tab in front, without it the server doesn't know session.tabs.list, windows: session id → the window its options name, without it the server refuses them as an older one might }.
 // Nothing is encrypted, so Orca's real handshake is not covered: look at a real server for that.
 export function fakeServers(resources) {
   const servers = []
@@ -71,9 +72,10 @@ export function fakeServers(resources) {
     send(text) {
       if (text === 'hello') return this.later('message', 'ready')
       if (text === 'auth') return this.later('message', 'authenticated')
-      const { requestId, method, params } = JSON.parse(text), { agents, pages, windows, asked } = this.server
+      const { requestId, method, params } = JSON.parse(text), { agents, pages, windows, front, asked } = this.server
       asked.push(method)
       const result = method === 'agent.list' ? { agents: agents.filter(a => a.worktreeId === params.worktreeId) }
+        : method === 'session.tabs.list' ? front && { activeTabId: 'tab', tabs: [{ id: 'other', sessionId: 'x' }, { id: 'tab', sessionId: front }] }
         : method === 'agentSession.history' ? { page: pages[params.sessionId] }
         : windows && { contextUsage: { current: { window: { tokens: windows[params.sessionId] } } } }
       this.later('message', JSON.stringify({ id: requestId, ok: !!result, result }))

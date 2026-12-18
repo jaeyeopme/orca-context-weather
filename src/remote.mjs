@@ -9,7 +9,7 @@ const HOUR = 3600_000
 // Without these the server refuses chat methods.
 const CAPS = ['agent-session.structured.v1', 'agent-session.structured.claude.v1', 'agent-session.structured.registered-agents.v1']
 
-// Below the worker's 5 s tick: a tick that waits longer is overtaken and never draws.
+// Below the worker's STUCK_MS: a tick that waits longer is overtaken and never draws.
 const TIMEOUT_MS = 4000
 // A connection nobody asked on for this long is closed, so none stays open after the bot is out of view.
 const IDLE_MS = 60_000
@@ -158,11 +158,17 @@ export async function remoteRows(workspaceId) {
 
 async function rowsOn(c, env, workspaceId) {
   const call = await link(c, env)
-  const { agents } = await call('agent.list', { worktreeId: workspaceId })
+  const [{ agents }, layout] = await Promise.all([
+    call('agent.list', { worktreeId: workspaceId }),
+    // The server keeps the tab in front per client, and answers with this machine's. One too old to tell leaves it open.
+    call('session.tabs.list', { worktree: workspaceId }).catch(() => null),
+  ])
+  const inFront = layout?.tabs?.find(t => t.id === layout.activeTabId)?.sessionId
+  const marked = rows => rows.map(row => ({ ...row, front: row.id === inFront }))
   const chats = agents.filter(a => a.kind === 'chat' && AGENTS.includes(a.agent) && a.orcaSessionId)
   if (!chats.length) throw new Error('no chat of this workspace here')
   const stamp = stampOf(chats), before = last.get(workspaceId)
-  if (stamp && before?.stamp === stamp) return before.rows
+  if (stamp && before?.stamp === stamp) return (before.rows = marked(before.rows))
   const pages = await Promise.all(chats.map(async ({ orcaSessionId: sessionId }) => {
     const { page } = await call('agentSession.history', { sessionId, direction: 'tail', limit: 5 })
     const turn = page?.latestTurn, usage = turn?.turn?.contextUsage
@@ -177,11 +183,11 @@ async function rowsOn(c, env, workspaceId) {
   const rows = pages.map((page, i) => {
     const id = chats[i].orcaSessionId, row = rowOf(page, known.get(id))
     known.set(id, row)
-    return row && { ...row, agent: chats[i].agent }
+    return row && { ...row, id, agent: chats[i].agent }
   }).filter(Boolean)
   // updatedAt is the end of the last turn, whose report comes ~0.1 s later: without it the next tick asks again.
   // Antigravity never gets one, its estimate is final.
   const reported = pages.every((page, i) => page?.latestTurn?.turn?.contextUsage?.used?.kind === (chats[i].agent === 'antigravity' ? 'estimate' : 'report'))
-  last.set(workspaceId, { rows, stamp: reported && stamp })
-  return rows
+  last.set(workspaceId, { rows: marked(rows), stamp: reported && stamp })
+  return last.get(workspaceId).rows
 }
