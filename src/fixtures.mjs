@@ -21,7 +21,7 @@ const MODULES = [
 
 // What an Orca replies. `orca`: { chats: the tabs, each with its `worktree`, front: the session id of the tab in front, else the first,
 //   pages: session id → its page, live: session id → contextUsage of a batch, native: session id → the agent's own session id,
-//   options: session id → contextUsage.current, without it they are refused as an older one might, fails: the code every call is refused with, refuses: a method that is }.
+//   options: session id → contextUsage.current, without it they are refused as an older one might, fails: the code every call is refused with, refuses: a method that is, breaks: 'hello' or a method whose sending throws }.
 // `asked` collects the methods, `subs` the open subscriptions.
 function answer(orca, method, params, pushed) {
   const { chats = [], pages = {}, live = {}, native = {}, options, front, fails, refuses } = orca
@@ -56,6 +56,7 @@ export function fakeOrcas(resources) {
     }
     later(...event) { queueMicrotask(() => this.closed || this.emit(...event)) }
     send(text) {
+      if (this.orca.breaks && text.includes(this.orca.breaks)) throw new Error('not sent')
       if (text === 'hello') return this.later('message', 'ready')
       if (text === 'auth') return this.later('message', this.orca.state === 'refuses' ? this.orca.why : 'authenticated')
       const { requestId: id, method, params } = JSON.parse(text);

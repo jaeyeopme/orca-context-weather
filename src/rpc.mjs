@@ -79,7 +79,8 @@ function open(c, connection, gone = () => {}) {
     if (!streams.size && stage !== 'gone') idle = setTimeout(() => end(new Error('idle')), IDLE_MS)
   }
   const dialing = setTimeout(() => end(new Error('Orca did not answer')), TIMEOUT_MS)
-  ws.on('open', () => ws.send(hs.helloText()))
+  // Nothing awaits a send, and an error that is not caught ends the worker.
+  ws.on('open', () => { try { ws.send(hs.helloText()) } catch (err) { end(err) } })
   ws.on('ping', alive)
   ws.on('error', end)
   ws.on('close', code => end(new Error(`Orca closed the connection (${code})`)))
@@ -121,7 +122,9 @@ function open(c, connection, gone = () => {}) {
       reply.ok ? w.resolve(reply.result) : w.reject(refusal(w.method, reply.error))
     } catch (err) { end(err) }
   })
-  const send = async (requestId, method, params) => ws.send(hs.channel.sealText(c.serialize({ requestId, deviceToken: c.token(connection), method, params })))
+  const send = (requestId, method, params) => {
+    try { ws.send(hs.channel.sealText(c.serialize({ requestId, deviceToken: c.token(connection), method, params }))) } catch (err) { end(err) }
+  }
   const call = async (method, params) => {
     await ready
     if (stage === 'gone') throw new Error('connection is gone')

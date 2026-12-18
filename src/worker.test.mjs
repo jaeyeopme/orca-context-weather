@@ -420,6 +420,22 @@ test('a workspace that is named late does not replace the one focused since', as
   assert.equal(drawn.length, before)
 })
 
+test('a request that cannot be sent ends only its connection', async t => {
+  t.mock.method(console, 'error', () => {})
+  t.after(() => delete here.breaks)
+  const { shown, wait } = start(t, one)
+  await shown()
+  for (const breaks of ['hello', 'session.tabs.subscribe', 'agentSession.subscribe']) {
+    here.breaks = breaks
+    here.socket.emit('close', 1006)
+    await shown()
+    assert.equal(await wait(10_000), '', breaks)
+    assert.ok(here.socket.closed, breaks)
+    delete here.breaks
+    assert.match(await wait(10_000), /Clear 21%/, breaks)
+  }
+})
+
 test('a device that Orca cannot look up just now is tried again', async t => {
   t.mock.method(console, 'error', () => {})
   t.after(() => (here.state = 'on'))
