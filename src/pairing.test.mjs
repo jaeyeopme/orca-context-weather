@@ -8,14 +8,15 @@ const signed = (text, publicKeyB64, signature) => verify(null, text,
   createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(publicKeyB64, 'base64').toString('base64url') }, format: 'jwk' }), signature)
 
 // A fresh copy of the module, as after a start of the worker, against a fake Orca. `calls` is what it was asked to do.
-// An offer opens its port to the network, here on another port, as when the one it had is taken meanwhile.
-async function setUp({ endpoint = 'ws://0.0.0.0:6768', devices = [], registers = true, saved } = {}) {
+// What is in `fails` is refused. An offer opens its port to the network, here on another port, as when the one it had is taken meanwhile.
+async function setUp({ endpoint = 'ws://0.0.0.0:6768', devices = [], registers = true, saved, fails = [] } = {}) {
   const { hereConnection } = await import('./pairing.mjs?' + Math.random())
   const calls = [], store = { device: saved }, registered = {}
   const c = {
     readMetadata: () => ({ transports: [{ kind: 'unix' }, { kind: 'websocket', endpoint }] }),
     sendRequest: async (_, method, params) => {
       calls.push(method)
+      if (fails.includes(method)) return { ok: false, error: { code: 'busy' } }
       if (method === 'pairing.createOffer' && endpoint.includes('127.0.0.1')) endpoint = 'ws://0.0.0.0:6770'
       return { ok: true, result: method === 'pairing.listDevices' ? { devices }
         : method === 'pairing.createOffer' ? (assert.equal(params.scope, 'runtime'), { available: true, pairingUrl: 'url', deviceId: 'row' }) : { params } }
@@ -60,10 +61,23 @@ test("a device is also made where Orca's port was closed to the network, and fol
   assert.deepEqual(made.calls, [])
 })
 
-test("the user's own unused link is left alone", async () => {
-  const { connect, calls } = await setUp({ devices: [{ scope: 'runtime', lastSeenAt: null }] })
+test("the user's own unused link is left alone, and the device made once it is used", async () => {
+  const link = { scope: 'runtime', lastSeenAt: null }
+  const { connect, calls } = await setUp({ devices: [link] })
   await assert.rejects(connect(), /unused remote access link/)
   assert.deepEqual(calls, ['pairing.listDevices'])
+  link.lastSeenAt = 1
+  assert.equal((await connect()).credential.deviceId, 'keyed')
+})
+
+test('a try that fails before its offer is repeated, one whose offer fails is not', async () => {
+  const fails = ['pairing.listDevices'], { connect, calls } = await setUp({ fails })
+  await assert.rejects(connect(), /listDevices: busy/)
+  fails[0] = 'pairing.createOffer'
+  await assert.rejects(connect(), /createOffer: busy/)
+  fails.pop()
+  await assert.rejects(connect(), /createOffer: busy/)
+  assert.deepEqual(calls, ['pairing.listDevices', 'pairing.listDevices', 'pairing.createOffer'])
 })
 
 test('a try that fails leaves no device and is not repeated', async () => {
