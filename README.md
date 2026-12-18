@@ -16,8 +16,17 @@ I made it because I wanted to know when to compact, not study my token usage.
 
 It follows the chat tab in front of the focused workspace, as it changes. When something else is in front (a terminal, say), it shows nothing.
 
-- **Context**: how full the context window is, as a forecast (☀︎ Clear, ☁︎ Cloudy, ☂︎ Showers, ☇︎ Storm, ↯︎ Compact soon). Hover for the token counts. For Antigravity it counts up to 512k, where agy compacts by itself, not the model's 1M window.
+- **Context**: how full the context window is, as a forecast (☀︎ Clear, ☁︎ Cloudy, ☂︎ Showers, ☇︎ Storm, ↯︎ Compact soon). Hover for the token counts.
 - **Cache**: time left before the prompt cache expires. The pie empties as it runs out (◕ ◑ ◔); once cold it reads `❄︎ Cache cold since 18:10` (after a day the date, `since Dec 3`), and the next message re-reads the whole context. Claude only: Gemini's cache has no set lifetime to count down, so an Antigravity chat shows its context alone.
+
+### Antigravity: why the number differs from Orca's
+
+For an Antigravity chat the plugin shows a higher percentage than Orca's own context ring, on purpose. 300k tokens read `☂︎ Showers 59%` here and 29% in Orca.
+
+- Orca shows what agy reports: the model's whole window, 1M for Gemini 4.
+- agy compacts by itself long before that, at 512k. The plugin counts up to there, as that is when the chat loses its context.
+
+agy tells nobody where it compacts. If you moved it with `AGY_CLI_AUTO_COMPACT_OVERRIDE` (agy follows it in Orca since 1.6.0), put the same number of tokens in the plugin's setting **Antigravity compacts at**, under the plugin in Orca's Settings. The plugin can't read the variable itself: Orca starts plugins without your shell's variables.
 
 ## Install
 
