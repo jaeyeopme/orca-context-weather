@@ -1,14 +1,13 @@
-import { openChats, frontTabs, sessionCache, chatsIn, contextFill, pick, render } from './cache.mjs'
-import { remoteRows, remembered } from './remote.mjs'
+import { render } from './cache.mjs'
+import { closeAll, watch } from './rpc.mjs'
 
-// A tab switch has no event, so this is how long the bar can show the tab before.
-const EVERY_MS = 1_000
-// When a tick that still runs is given up on; longer than a server may take.
-const STUCK_MS = 5_000
+// Only redraws the time left; it reads nothing.
+const CLOCK_MS = 1_000
+const SECRET = 'device'
 
-let timer = null, ticks = 0
+let stop = () => {}
 
-// Each line once, not on every tick.
+// Each line once, not on every try.
 const logged = new Set()
 const log = text => {
   if (!logged.has(text)) console.error(text)
@@ -16,51 +15,50 @@ const log = text => {
 }
 
 export default function activate(orca) {
-  const draw = items => Promise.all(Object.entries(items).map(([id, item]) => orca.host.call('statusBar.update', { id, ...item })))
-  let since = null
-  const tick = async () => {
-    const mine = ++ticks
-    since = Date.now()
-    // A tick that a newer one overtook draws nothing: asking a server takes longer than reading this machine.
-    const show = async rows => mine === ticks && draw(render(pick(rows), Date.now()))
+  let row = null, drawn = '', focused, reads = 0, unwatch = () => {}
+  const draw = () => {
+    const items = render(row, Date.now()), text = JSON.stringify(items)
+    if (text === drawn) return
+    drawn = text
+    Promise.all(Object.entries(items).map(([id, item]) => orca.host.call('statusBar.update', { id, ...item })))
+      // Only logged, the next change draws again: an unhandled rejection ends the worker.
+      .catch(err => { drawn = ''; log('Status bar not drawn: ' + err.message) })
+  }
+  const show = next => { row = next; draw() }
+  const secrets = {
+    get: async () => JSON.parse((await orca.host.call('secrets.get', { key: SECRET })).value ?? 'null'),
+    set: value => orca.host.call('secrets.set', { key: SECRET, value: JSON.stringify(value) }),
+  }
+  const focus = async () => {
+    const mine = ++reads
     try {
-      // Asked every tick, not kept from the event: an Orca older than 1.4.304 may send a restarted worker none, which left the bar empty.
-      const focusedId = (await orca.host.call('workspace.readContext'))?.workspaceId
-      // Some folder workspaces (`folder:…`) are not in workspace.list; they match by id alone.
-      const { workspaces } = await orca.host.call('workspace.list')
-      const workspace = focusedId && { ...workspaces.find(w => w.id === focusedId), id: focusedId }
-      let front = new Set()
-      try { front = frontTabs() } catch (err) { log('Chat in front not known: ' + err.message) }
-      let rows = chatsIn(await openChats(), workspace).map(c => {
-        const cache = sessionCache(c)
-        return { agent: c.agent, front: c.tabs.some(t => front.has(t)), context: contextFill(c.usage, cache), cache }
+      const id = (await orca.host.call('workspace.readContext'))?.workspaceId
+      // The event also comes when a terminal opens or closes.
+      if (mine !== reads || id === focused) return
+      focused = id
+      unwatch()
+      unwatch = () => {}
+      if (!id) return show(null)
+      unwatch = watch(id, {
+        secrets, show, log,
+        // shortcut: a paired server's workspace is not in workspace.list, but some local `folder:…` ones aren't either or have no host there, so without a tab those ask the servers too; skip them when Orca names their host.
+        mayBeElsewhere: async () => (await orca.host.call('workspace.list')).workspaces.find(w => w.id === id)?.hostId !== 'local',
       })
-      // shortcut: a paired server's workspace is not in workspace.list, but some local `folder:…` ones aren't either or have no host there, so without a chat those ask the servers too; skip them when Orca names their host.
-      if (!rows.length && focusedId && workspace.hostId !== 'local') {
-        // Nothing to draw yet clears the bar: it still shows the chat of the workspace just left.
-        await show(remembered(focusedId) ?? [])
-        rows = await remoteRows(focusedId).catch(err => {
-          // Orca's modules or its server list, never a reply, so no chat text gets into the log.
-          log('Paired servers not asked: ' + err.message)
-          return []
-        })
-      }
-      await show(rows)
     } catch (err) {
-      if (mine !== ticks) return
-      const tooltip = String(err?.message ?? err)
-      // Only logged, the next tick tries again: an unhandled rejection ends the worker.
-      await draw({ context: { visible: false }, cache: { visible: true, text: '○ \u00A0Cache ?', tone: 'accent', tooltip } }).catch(e => log('Status bar not drawn: ' + e.message))
-    } finally {
-      if (mine === ticks) since = null
+      if (mine !== reads) return
+      log('Workspace in focus not known: ' + err.message)
+      focused = undefined
+      unwatch()
+      show(null)
     }
   }
-  orca.events.on('workspace.changed', tick)
-  tick()
-  // Waits for a slow server: overtaken every second its answer would never be drawn.
-  timer = setInterval(() => since !== null && Date.now() - since < STUCK_MS || tick(), EVERY_MS)
+  orca.events.on('workspace.changed', focus)
+  // An Orca older than 1.4.304 may send a restarted worker no event.
+  focus()
+  const clock = setInterval(draw, CLOCK_MS)
+  stop = () => { clearInterval(clock); unwatch(); closeAll() }
 }
 
 export function deactivate() {
-  clearInterval(timer)
+  stop()
 }

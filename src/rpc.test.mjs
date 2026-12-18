@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rowOf, stampOf } from './remote.mjs'
+import { rowOf } from './rpc.mjs'
 
 const page = (used, items = []) => ({ items, latestTurn: { itemId: 't1', turn: { contextUsage: { used, window: { tokens: 400_000 } } } } })
 
@@ -19,6 +19,9 @@ test('rowOf: report, mid-turn estimate, compaction, nothing yet', () => {
   assert.deepEqual(rowOf(page({ kind: 'estimate', usage, capturedAt: 2000 })).context, { tokens: 30_070, window: 400_000 })
   const status = { observedAt: 3000, body: { presentation: 'compaction' }, turnScope: { kind: 'turn', turnItemId: 't1' } }
   assert.deepEqual(rowOf(page({ kind: 'unknown' }, [status])), { context: null, cache: { compacted: true, compactedAt: 3000 } })
+  // The turn's figures from before its compaction are over, as an Antigravity chat has them until it answers again.
+  assert.equal(rowOf(page({ kind: 'estimate', usage, capturedAt: 2999 }, [status])).context, null)
+  assert.equal(rowOf(page({ kind: 'estimate', usage, capturedAt: 3000 }, [status])).context.tokens, 30_070)
   // A compaction in an earlier turn is over.
   assert.equal(rowOf(page({ kind: 'report', usedTokens: 1, windowTokens: 2, capturedAt: 5 }, [{ ...status, turnScope: { turnItemId: 't0' } }])).cache.lastAt, 5)
   // So is one that its own turn went on after.
@@ -39,11 +42,4 @@ test('rowOf: a running turn keeps the last row until it has usage, then the last
   assert.deepEqual(rowOf(running(estimate), before), { context: { tokens: 90_002, window: 400_000 }, cache: { lastAt: 2000, ttlMs: 3600_000 } })
   assert.equal(rowOf(running(estimate)).context, null)
   assert.equal(rowOf({ items: [] }, before), null)
-})
-
-test('stampOf: same for unchanged idle chats, new on an update, none mid-turn', () => {
-  const idle = { orcaSessionId: 'a', state: 'done', updatedAt: 1 }
-  assert.equal(stampOf([idle]), stampOf([{ ...idle }]))
-  assert.notEqual(stampOf([idle]), stampOf([{ ...idle, updatedAt: 2 }]))
-  assert.equal(stampOf([idle, { orcaSessionId: 'b', state: 'working', updatedAt: 1 }]), null)
 })

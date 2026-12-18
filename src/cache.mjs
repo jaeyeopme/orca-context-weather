@@ -1,6 +1,5 @@
-// Context and prompt cache of open Orca chats, read from Orca's session DB and, for Claude, Claude Code's transcripts.
+// Context and prompt cache of a chat: what Claude Code's transcripts tell of it, and how the status bar shows it.
 import { existsSync, openSync, readFileSync, readSync, fstatSync, closeSync, readdirSync, statSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,7 +9,6 @@ export const dataDir = (platform = process.platform, env = process.env, home = h
   : platform === 'darwin' ? join(home, 'Library/Application Support/orca')
   : platform === 'win32' ? join(env.APPDATA || join(home, 'AppData/Roaming'), 'orca')
   : join(env.XDG_CONFIG_HOME || join(home, '.config'), 'orca')
-export const DB = join(dataDir(), 'agent-session-domain.db')
 const HOUR = 3600_000
 export const AGENTS = ['claude', 'antigravity']
 // shortcut: agy's own compaction limit (max_token_limit in its checkpoint config) for the Gemini 4 models; Orca reports the model's 1M. Read it per chat if a model with another limit matters.
@@ -19,54 +17,15 @@ const TAIL_BYTES = 512 * 1024
 // shortcut: gives up past 32MB from the end (shows plain "cache cold"); read the whole file if that turns up.
 const MAX_TAIL_BYTES = 32 * 1024 * 1024
 
-// shortcut: reads Orca's internal DB (open tabs → the agent's session id); breaks if Orca changes its schema.
-const QUERY = `select r.adopted_native_id as id,
-  (select json_group_array(t.tab_id) from agent_session_tabs t where t.session_id = r.session_id) as tabs,
-  json_extract(r.record_json, '$.provider') as agent,
-  json_extract(r.record_json, '$.conversationName') as title,
-  json_extract(r.record_json, '$.accountHome.path') as home,
-  json_extract(r.record_json, '$.location.workspaceId') as workspaceId,
-  -- The context of the newest turn with a window (a running one can still lack it), none from before a /clear,
-  -- nor from before an Antigravity compaction, which no transcript tells of.
-  (select json_extract(i.payload_json, '$.body.contextUsage')
-     from journal_items i join journal_chat_state c on c.session_id = i.session_id and c.epoch = i.epoch
-     where i.session_id = r.session_id and i.hidden = 0 and i.context_window = 1
-       and i.sequence > max(
-         coalesce((select max(x.sequence) from journal_items x
-           where x.session_id = i.session_id and x.epoch = i.epoch and x.hidden = 0 and x.context_clear = 1), -1),
-         -- A query of its own: joined to the one above by OR neither uses an index, 13 ms instead of 0.2.
-         case json_extract(r.record_json, '$.provider') when 'antigravity' then coalesce((select max(x.sequence) from journal_items x
-           where x.session_id = i.session_id and x.epoch = i.epoch and x.hidden = 0 and x.kind = 'status'
-             and json_extract(x.payload_json, '$.body.presentation') = 'compaction'), -1) else -1 end)
-     order by i.ordinal desc limit 1) as usage
-from agent_session_records r where r.session_id in (select session_id from agent_session_tabs)`
-
-// Opened and closed per call: no handle stays on Orca's DB, and it is still ~2 ms against ~9 ms for a sqlite3 process.
-export async function openChats(db = DB) {
-  const conn = new DatabaseSync(db, { readOnly: true })
-  try {
-    return conn.prepare(QUERY).all().filter(r => r.id && AGENTS.includes(r.agent)).map(r => ({ ...r, tabs: JSON.parse(r.tabs), usage: JSON.parse(r.usage) }))
-  } finally { conn.close() }
+// Where Claude Code may keep transcripts: in the profile home Orca gives each managed account, and in ~/.claude.
+function homes() {
+  const profiles = join(dataDir(), 'claude-profiles')
+  return [...(existsSync(profiles) ? readdirSync(profiles).map(p => join(profiles, p, 'home')) : []), join(homedir(), '.claude')]
 }
 
-// Ids of the tabs in front on this machine, one per workspace: of a split one that of the pane in use.
-// shortcut: no plugin API tells this, so it reads the layout Orca saves in the profile's DB; throws when Orca moves it or is too old to have it.
-export function frontTabs(dir = dataDir()) {
-  const { activeProfileId } = JSON.parse(readFileSync(join(dir, 'orca-profile-index.json'), 'utf8'))
-  const conn = new DatabaseSync(join(dir, 'profiles', activeProfileId, 'profile-state.db'), { readOnly: true })
-  try {
-    return new Set(conn.prepare(`select json_extract(g.value, '$.activeTabId') as tab from profile_state_document_parts p, json_each(p.payload) g
-      where p.domain = 'workspaceSession' and p.part_key like '["tabGroups",%'
-        and json_extract(g.value, '$.id') = coalesce((select json_extract(a.payload, '$') from profile_state_document_parts a
-          where a.domain = p.domain and a.part_key = json_array('activeGroupIdByWorktree', json_extract(g.value, '$.worktreeId'))), json_extract(g.value, '$.id'))`).all().map(r => r.tab))
-  } finally { conn.close() }
-}
-
-// Managed accounts keep the profile home in Orca, but transcripts may sit in ~/.claude too.
-export function findTranscript({ id, home }) {
-  const roots = [home && join(home, 'projects'), home && join(home, '.claude/projects'), join(homedir(), '.claude/projects')]
-  for (const root of roots) {
-    if (!root || !existsSync(root)) continue
+export function findTranscript(id, from = homes()) {
+  for (const root of from.flatMap(home => [join(home, 'projects'), join(home, '.claude/projects')])) {
+    if (!existsSync(root)) continue
     for (const dir of readdirSync(root)) {
       const f = join(root, dir, id + '.jsonl')
       if (existsSync(f)) return f
@@ -121,16 +80,12 @@ export function contextFill(usage, cache) {
   return tokens > 0 && window > 0 ? { tokens, window } : null
 }
 
-// file → what it gave at that size and mtime: a tick with nothing new reads nothing (a long tail without a response cost tens of MB per tick).
+// file → what it gave at that size and mtime: with nothing new nothing is read (a long tail without a response cost tens of MB each time).
 const read = new Map()
 
-export function sessionCache(chat) {
-  // Antigravity: Orca's report is the only source, always an estimate.
-  if (chat.agent === 'antigravity') {
-    const used = chat.usage?.used
-    return used ? { lastAt: used.capturedAt, tokens: Object.values(used.usage ?? {}).reduce((a, b) => a + b, 0) } : null
-  }
-  const file = findTranscript(chat)
+// What the transcript of a Claude session tells, as cacheOf gives it.
+export function sessionCache(id, from) {
+  const file = findTranscript(id, from)
   if (!file) return null
   const { size, mtimeMs } = statSync(file)
   const seen = read.get(file)
@@ -147,23 +102,6 @@ export function sessionCache(chat) {
 }
 
 const mins = ms => ms >= 60_000 ? Math.floor(ms / 60_000) + 'm' : Math.max(1, Math.floor(ms / 1000)) + 's'
-
-// Chats of the focused workspace. `workspace` is its workspace.list entry ({ id, path, hostId }).
-// Orca's DB names a workspace `<project>::<path>[::workspace:<id>]`, the host API a git worktree `identity:…`: that one is found by its path.
-export function chatsIn(chats, workspace) {
-  if (!workspace) return []
-  const exact = chats.filter(c => c.workspaceId === workspace.id)
-  if (exact.length) return exact
-  // The same path on another machine (`ssh:…`, `runtime:…`) is another folder; Orca leaves hostId null for some local ones.
-  if (!workspace.id.startsWith('identity:') || !workspace.path || (workspace.hostId ?? 'local') !== 'local') return []
-  return chats.filter(c => c.workspaceId?.split('::')[1] === workspace.path && !c.workspaceId.includes('::workspace:'))
-}
-
-// The row to show, null for none: the chat in front, else a Claude one before an Antigravity one (it has a cache to run out), else the one used last.
-// A chat just compacted has no response yet: its compaction counts.
-const usedAt = row => row.cache?.lastAt ?? row.cache?.compactedAt ?? 0
-const isAgy = row => row.agent === 'antigravity'
-export const pick = rows => [...rows].sort((a, b) => !!b.front - !!a.front || isAgy(a) - isAgy(b) || usedAt(b) - usedAt(a))[0] ?? null
 
 // Context forecast. U+FE0E asks for the text glyph, not a colour emoji,
 // so every symbol sits at the text's size. No colour: Orca tones a whole item and has no colour per band.

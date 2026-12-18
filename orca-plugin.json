@@ -11,7 +11,7 @@
     "alt": "Context Weather: a glance, not a dashboard. The five forecasts from Clear to Compact soon, above the status bar text: Showers 62%, Cache 28m"
   },
   "engines": {
-    "orca": ">=1.4.262"
+    "orca": ">=1.4.288"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -35,6 +35,9 @@
   "capabilities": [
     {
       "kind": "workspace:read"
+    },
+    {
+      "kind": "secrets:own"
     }
   ]
 }
