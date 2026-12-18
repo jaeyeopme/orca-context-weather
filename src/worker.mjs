@@ -1,4 +1,4 @@
-import { openChats, sessionCache, chatsIn, contextFill, latestOf, render } from './cache.mjs'
+import { openChats, frontTabs, sessionCache, chatsIn, contextFill, pick, render } from './cache.mjs'
 import { remoteRows, remembered } from './remote.mjs'
 
 const EVERY_MS = 5_000
@@ -17,16 +17,18 @@ export default function activate(orca) {
   const tick = async () => {
     const mine = ++ticks
     // A tick that a newer one overtook draws nothing: asking a server takes longer than reading this machine.
-    const show = async rows => mine === ticks && draw(render(latestOf(rows), Date.now()))
+    const show = async rows => mine === ticks && draw(render(pick(rows), Date.now()))
     try {
       // Asked every tick, not kept from the event: an Orca older than 1.4.304 may send a restarted worker none, which left the bar empty.
       const focusedId = (await orca.host.call('workspace.readContext'))?.workspaceId
       // Some folder workspaces (`folder:…`) are not in workspace.list; they match by id alone.
       const { workspaces } = await orca.host.call('workspace.list')
       const workspace = focusedId && { ...workspaces.find(w => w.id === focusedId), id: focusedId }
+      let front = new Set()
+      try { front = frontTabs() } catch (err) { log('Chat in front not known: ' + err.message) }
       let rows = chatsIn(await openChats(), workspace).map(c => {
         const cache = sessionCache(c)
-        return { agent: c.agent, context: contextFill(c.usage, cache), cache }
+        return { agent: c.agent, front: c.tabs.some(t => front.has(t)), context: contextFill(c.usage, cache), cache }
       })
       // shortcut: a paired server's workspace is not in workspace.list, but some local `folder:…` ones aren't either or have no host there, so without a chat those ask the servers too; skip them when Orca names their host.
       if (!rows.length && focusedId && workspace.hostId !== 'local') {

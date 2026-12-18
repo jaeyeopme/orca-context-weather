@@ -1,5 +1,5 @@
 // Context and prompt cache of open Orca chats, read from Orca's session DB and, for Claude, Claude Code's transcripts.
-import { existsSync, openSync, readSync, fstatSync, closeSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, openSync, readFileSync, readSync, fstatSync, closeSync, readdirSync, statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -21,6 +21,7 @@ const MAX_TAIL_BYTES = 32 * 1024 * 1024
 
 // shortcut: reads Orca's internal DB (open tabs → the agent's session id); breaks if Orca changes its schema.
 const QUERY = `select r.adopted_native_id as id,
+  (select json_group_array(t.tab_id) from agent_session_tabs t where t.session_id = r.session_id) as tabs,
   json_extract(r.record_json, '$.provider') as agent,
   json_extract(r.record_json, '$.conversationName') as title,
   json_extract(r.record_json, '$.accountHome.path') as home,
@@ -40,7 +41,18 @@ from agent_session_records r where r.session_id in (select session_id from agent
 export async function openChats(db = DB) {
   const conn = new DatabaseSync(db, { readOnly: true })
   try {
-    return conn.prepare(QUERY).all().filter(r => r.id && AGENTS.includes(r.agent)).map(r => ({ ...r, usage: JSON.parse(r.usage) }))
+    return conn.prepare(QUERY).all().filter(r => r.id && AGENTS.includes(r.agent)).map(r => ({ ...r, tabs: JSON.parse(r.tabs), usage: JSON.parse(r.usage) }))
+  } finally { conn.close() }
+}
+
+// Ids of the tabs in front on this machine: one per workspace, or per pane of a split one.
+// shortcut: no plugin API tells this, so it reads the layout Orca saves in the profile's DB; throws when Orca moves it or is too old to have it.
+export function frontTabs(dir = dataDir()) {
+  const { activeProfileId } = JSON.parse(readFileSync(join(dir, 'orca-profile-index.json'), 'utf8'))
+  const conn = new DatabaseSync(join(dir, 'profiles', activeProfileId, 'profile-state.db'), { readOnly: true })
+  try {
+    return new Set(conn.prepare(`select json_extract(g.value, '$.activeTabId') as tab from profile_state_document_parts p, json_each(p.payload) g
+      where p.domain = 'workspaceSession' and p.part_key like '["tabGroups",%'`).all().map(r => r.tab))
   } finally { conn.close() }
 }
 
@@ -141,9 +153,11 @@ export function chatsIn(chats, workspace) {
   return chats.filter(c => c.workspaceId?.split('::')[1] === workspace.path && !c.workspaceId.includes('::workspace:'))
 }
 
-// The row of the chat used last, null for none. A chat just compacted has no response yet: its compaction counts.
+// The row to show, null for none: the chat in front, else a Claude one before an Antigravity one (it has a cache to run out), else the one used last.
+// A chat just compacted has no response yet: its compaction counts.
 const usedAt = row => row.cache?.lastAt ?? row.cache?.compactedAt ?? 0
-export const latestOf = rows => [...rows].sort((a, b) => usedAt(b) - usedAt(a))[0] ?? null
+const isAgy = row => row.agent === 'antigravity'
+export const pick = rows => [...rows].sort((a, b) => !!b.front - !!a.front || isAgy(a) - isAgy(b) || usedAt(b) - usedAt(a))[0] ?? null
 
 // Context forecast. U+FE0E asks for the text glyph, not a colour emoji,
 // so every symbol sits at the text's size. No colour: Orca tones a whole item and has no colour per band.
@@ -167,7 +181,6 @@ const short = n => (n >= 999_500 ? `${(n / 1e6).toFixed(1).replace('.0', '')}M` 
 
 // The status bar items for the focused workspace's chat ({ context, cache } or null) at `now`, by item id.
 // Two items, icon and text together: separate items sit ~20px apart in Orca.
-// shortcut: Orca doesn't tell plugins which chat tab is in front; with several chats in one workspace the caller picks the latest.
 export function render(row, now) {
   const hidden = { visible: false }
   if (!row) return { context: hidden, cache: hidden }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { cacheOf, chatsIn, contextFill, dataDir, findTranscript, latestOf, openChats, render, sessionCache } from './cache.mjs'
+import { cacheOf, chatsIn, contextFill, dataDir, findTranscript, openChats, pick, render, sessionCache } from './cache.mjs'
 import { makeDb, record, report, tempDir, used } from './fixtures.mjs'
 
 const HOUR = 3600_000
@@ -143,11 +143,14 @@ test('an Antigravity chat: context from Orca\'s estimate, none from before a com
   assert.equal(chats[2].usage.window.tokens, 1_000_000)
 })
 
-test('latestOf: the last response or compaction wins', () => {
+test('pick: the chat in front, else Claude before Antigravity, else the last response or compaction', () => {
   const used = { cache: { lastAt: 5 } }, compacted = { cache: { compacted: true, compactedAt: 6 } }, fresh = { cache: null }
-  assert.equal(latestOf([fresh, used, compacted]), compacted)
-  assert.equal(latestOf([compacted, { cache: { lastAt: 7 } }]).cache.lastAt, 7)
-  assert.equal(latestOf([]), null)
+  assert.equal(pick([fresh, used, compacted]), compacted)
+  assert.equal(pick([compacted, { cache: { lastAt: 7 } }]).cache.lastAt, 7)
+  const agy = { agent: 'antigravity', cache: { lastAt: 9 } }, front = { ...agy, front: true }
+  assert.equal(pick([agy, used]), used)
+  assert.equal(pick([used, front]), front)
+  assert.equal(pick([]), null)
 })
 
 test('sessionCache: finds the last response behind a line longer than the first read', () => {

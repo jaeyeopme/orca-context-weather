@@ -4,7 +4,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setImmediate as settled } from 'node:timers/promises'
-import { fakeServers, makeDb, record, report, tempDir, used } from './fixtures.mjs'
+import { fakeServers, makeDb, putInFront, record, report, tempDir, used } from './fixtures.mjs'
 
 const dir = tempDir()
 // Before the worker loads, as it works out Orca's folder once. HOME and USERPROFILE keep it off the real ~/.claude.
@@ -27,6 +27,7 @@ makeDb(db, `
   insert into journal_chat_state values ('s1', 'e');
   insert into journal_items values ('s1', 'e', 1, 1, 0, 1, 0, ${report(40_000, ago(30), 1_000_000)}),
     ('s1', 'e', 2, 2, 0, 1, 0, ${used({ kind: 'estimate', usage: {}, capturedAt: ago(10) })});`)
+putInFront(dir)
 const transcript = (id, ...lines) => writeFileSync(join(dir, '.claude/projects/-p', id + '.jsonl'), lines.map(l => JSON.stringify(l) + '\n').join(''))
 const answer = (at, tokens) => ({ type: 'assistant', timestamp: new Date(at), message: { usage: { input_tokens: tokens, cache_creation: { ephemeral_1h_input_tokens: 1 } } } })
 mkdirSync(join(dir, '.claude/projects/-p'), { recursive: true })
@@ -77,6 +78,23 @@ test('a chat on this machine shows without any event, and counts down', async t 
 })
 
 test('of two chats the one compacted last shows', async t => {
+  assert.equal(await start(t, one).look(two), '❄ Cache cold since ' + hhmm(ago(5)))
+})
+
+test('the chat in front shows, also when another one was used later', async t => {
+  t.after(() => putInFront(dir))
+  const { look } = start(t, one)
+  putInFront(dir, 't1', 't2')
+  assert.equal(await look(two), '◕ Cache 50m')
+  putInFront(dir, 't1', 't3')
+  assert.equal(await look(two), '❄ Cache cold since ' + hhmm(ago(5)))
+})
+
+test("without Orca's layout the chat used last shows", async t => {
+  const index = join(dir, 'orca-profile-index.json')
+  renameSync(index, index + '.away')
+  t.after(() => renameSync(index + '.away', index))
+  t.mock.method(console, 'error', () => {})
   assert.equal(await start(t, one).look(two), '❄ Cache cold since ' + hhmm(ago(5)))
 })
 

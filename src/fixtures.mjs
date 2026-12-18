@@ -32,6 +32,18 @@ export function makeDb(file, inserts) {
   conn.close()
 }
 
+// Orca's profile with `tabs` in front, each in a workspace of its own. Called again it replaces them.
+export function putInFront(dir, ...tabs) {
+  mkdirSync(join(dir, 'profiles/p'), { recursive: true })
+  writeFileSync(join(dir, 'orca-profile-index.json'), '{"activeProfileId":"p"}')
+  const conn = new DatabaseSync(join(dir, 'profiles/p/profile-state.db'))
+  conn.exec(`
+    create table if not exists profile_state_document_parts (domain text, part_key text, payload text);
+    delete from profile_state_document_parts;
+    ${tabs.map(id => `insert into profile_state_document_parts values ('workspaceSession', ${q(['tabGroups', 'w-' + id])}, ${q([{ id: 'g', activeTabId: id }])});`).join('')}`)
+  conn.close()
+}
+
 const MODULES = [
   'shared/remote-runtime/host-store/runtime-environment-store-execution.js', 'shared/remote-runtime/host-store/runtime-environment-store.js',
   'shared/remote-runtime/remote-runtime-client-framing.js', 'shared/remote-runtime/remote-runtime-sealed-frame.js',

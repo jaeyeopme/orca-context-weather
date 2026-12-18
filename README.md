@@ -14,7 +14,7 @@ I made it because I wanted to know when to compact, not study my token usage.
 | Filling up, cache half gone | <img src="docs/showers.png" height="28" alt="Showers 62%, Cache 28m"> |
 | Nearly full, cache expired | <img src="docs/cold.png" height="28" alt="Compact soon 93%, Cache cold since 18:10"> |
 
-It follows the focused workspace; with several chats open there, it shows the latest.
+It follows the focused workspace and the chat tab in front there, within about 5 seconds. When it can't tell which tab that is (a terminal is in front, or the workspace is on a paired server), a Claude chat goes before an Antigravity one, then the latest.
 
 - **Context**: how full the context window is, as a forecast (☀︎ Clear, ☁︎ Cloudy, ☂︎ Showers, ☇︎ Storm, ↯︎ Compact soon). Hover for the token counts. For Antigravity it counts up to 512k, where agy compacts by itself, not the model's 1M window.
 - **Cache**: time left before the prompt cache expires. The pie empties as it runs out (◕ ◑ ◔); once cold it reads `❄︎ Cache cold since 18:10` (after a day the date, `since Dec 3`), and the next message re-reads the whole context. Claude only: Gemini's cache has no set lifetime to count down, so an Antigravity chat shows its context alone.
@@ -32,6 +32,7 @@ Orca prints what the plugin is granted and the `--approve <fingerprint>` to re-r
 The plugin runs as a trusted worker (its own Node.js process, with your user account's access). It only reads:
 
 - Orca's session database, `agent-session-domain.db` in Orca's data folder (`~/Library/Application Support/orca` on macOS, `%APPDATA%\orca` on Windows, `~/.config/orca` on Linux), read-only with Node's built-in SQLite: which chats are open and Orca's last context report. This is not a public API and can break when Orca changes its schema.
+- The window layout Orca saves, `orca-profile-index.json` and the profile's `profile-state.db` in the same folder, read-only: which chat tab is in front. Not a public API either; without it the latest chat shows.
 - Claude Code transcripts, `~/.claude/projects/*/<session id>.jsonl`, or the same in the folder of an account Orca manages: the last response's time, token counts and cache TTL.
 
 When the focused workspace has no chat on this machine and Orca doesn't list it as a local one, it also asks your paired Orca servers (the ones saved under Settings) for that workspace's chats, over Orca's own pairing connection: one connection per server kept open while such a workspace is in view, and a read request every 5 s on it for the chat list, plus one per chat for the tail of Orca's journal when one of them is mid-turn, has changed or has no context report yet, and one per answer for the chat's options, which hold the size of its window. This uses the client modules shipped inside Orca and your saved pairing, which the `workspace:read` grant does not mention; it is not a public API either, and when it breaks only the server chats disappear (`orca plugin logs jaeyeopme.context-weather` tells when the modules could not be loaded). For those Claude chats the cache is assumed to last 1 hour.
