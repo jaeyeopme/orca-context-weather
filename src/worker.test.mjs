@@ -420,10 +420,20 @@ test('a workspace that is named late does not replace the one focused since', as
   assert.equal(drawn.length, before)
 })
 
+test('a device that Orca cannot look up just now is tried again', async t => {
+  t.mock.method(console, 'error', () => {})
+  t.after(() => (here.state = 'on'))
+  Object.assign(here, { state: 'refuses', why: 'registry_unavailable' })
+  const { shown, wait } = start(t, one)
+  assert.equal(await shown(), '')
+  here.state = 'on'
+  assert.equal(await wait(10_000), '☀ Clear 21% ◕ Cache 49m')
+})
+
 // The last one: a refused device is not offered again until the next start.
 test("a device that was revoked takes this machine's chats off the bar, and no other is made", async t => {
   const logged = t.mock.method(console, 'error', () => {})
-  here.state = 'refuses'
+  Object.assign(here, { state: 'refuses', why: 'device_revoked' })
   const { shown, wait } = start(t, one)
   assert.equal(await shown(), '')
   const { socket } = here

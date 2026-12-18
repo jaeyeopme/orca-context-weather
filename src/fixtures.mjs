@@ -39,7 +39,7 @@ function answer(orca, method, params, pushed) {
 }
 
 // Puts the client modules under `resources` and returns what they reach, to fill per test: `here`, this machine's Orca (as answer takes it, with the `host` and `port` its WebSocket is bound to),
-// `servers`, the saved ones, each the same with { id, state: 'on' | 'off' | 'silent' | 'mute' (sends no pings) | 'refuses' (the pairing) },
+// `servers`, the saved ones, each the same with { id, state: 'on' | 'off' | 'silent' | 'mute' (sends no pings) | 'refuses' (the pairing, for the reason `why`) },
 // and `push(orca)`, which sends every subscription what changed.
 // Nothing is encrypted, so Orca's real handshake is not covered: look at a real Orca for that.
 export function fakeOrcas(resources) {
@@ -57,7 +57,7 @@ export function fakeOrcas(resources) {
     later(...event) { queueMicrotask(() => this.closed || this.emit(...event)) }
     send(text) {
       if (text === 'hello') return this.later('message', 'ready')
-      if (text === 'auth') return this.later('message', this.orca.state === 'refuses' ? 'rejected' : 'authenticated')
+      if (text === 'auth') return this.later('message', this.orca.state === 'refuses' ? this.orca.why : 'authenticated')
       const { requestId: id, method, params } = JSON.parse(text);
       (this.orca.asked ??= []).push(method)
       if (method.endsWith('.subscribe')) this.orca.subs.set(id, { method, params })
@@ -83,7 +83,7 @@ export function fakeOrcas(resources) {
     listEnvironments: async dataDir => (dataDir === process.env.ORCA_USER_DATA_PATH ? servers : []).map(({ id }) => ({ id })),
     resolveRemoteConnection: async (_, __, id) => ({ endpoint: id }),
     createRemoteRuntimeClientHandshake: () => ({
-      helloText: () => 'hello', transcriptHashB64: () => '', sealAuth: async () => 'auth', classifyAuthReply: kind => ({ kind }), channel: { sealText: text => text },
+      helloText: () => 'hello', transcriptHashB64: () => '', sealAuth: async () => 'auth', classifyAuthReply: text => text === 'authenticated' ? { kind: text } : { kind: 'rejected', errorCode: text }, channel: { sealText: text => text },
     }),
     readSealedFrame: data => data,
     acceptSealedReady: (_, frame) => frame === 'ready' && 'accepted',

@@ -93,10 +93,10 @@ function open(c, connection, gone = () => {}) {
       const opened = c.frame.openSealedText(hs, frame)
       if (opened.kind === 'failed') throw new Error(opened.message)
       if (stage === 'auth') {
-        if (hs.classifyAuthReply(opened.text).kind !== 'authenticated') {
-          connection.refused?.()
-          throw new Error('Orca refused the pairing')
-        }
+        const auth = hs.classifyAuthReply(opened.text)
+        // Only this code says that the device is gone; others, such as registry_unavailable, can pass.
+        if (auth.errorCode === 'device_revoked' && connection.refused) throw connection.refused()
+        if (auth.kind !== 'authenticated') throw new Error(`Orca refused the pairing (${auth.errorCode ?? auth.kind})`)
         stage = 'up'
         clearTimeout(dialing)
         alive()
