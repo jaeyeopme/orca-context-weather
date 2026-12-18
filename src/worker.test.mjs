@@ -231,12 +231,17 @@ test("a server's chat in front shows, also right after a switch, with other serv
   serve({ id: 'a-off', state: 'off' }, { id: 'a-silent', state: 'silent' }, { id: 'a-empty', state: 'on' }, {
     id: 'front', state: 'on', chats: [chat(ws, 'c'), chat(ws, 'a', { agent: 'antigravity' })],
     pages: { c: page(40_000, ago(10)), a: { items: [], latestTurn: { itemId: 't', turn: { state: 'completed', contextUsage: agy } } } } })
-  const { look, after } = start(t, one)
+  const { look, after, wait } = start(t, one)
   assert.equal(await look(ws), '☀ Clear 10% ◕ Cache 50m')
   servers[3].front = 'a'
   assert.equal(await after(servers[3]), '☁ Cloudy 25%')
   servers[3].front = 'c'
   assert.equal(await after(servers[3]), '☀ Clear 10% ◕ Cache 50m')
+  // Found on one, so the one that is off is tried once more at most.
+  await wait(10_000)
+  const { socket } = servers[0]
+  await wait(10_000)
+  assert.equal(servers[0].socket, socket)
 })
 
 test("a server's Antigravity chat shows its context alone", async t => {

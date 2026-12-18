@@ -310,7 +310,8 @@ export function watch(workspaceId, { secrets, mayBeElsewhere, show, log }) {
         if (!unknown) log(`${name} not followed: ${err.message}`)
         tell(id, undefined)
         onRow(undefined)
-        if (unknown || err.cause === 'given up') return
+        // A server is no longer needed once another Orca has the workspace.
+        if (unknown || err.cause === 'given up' || id !== 'here' && rows.size) return
         await timers.setTimeout(RETRY_MS, undefined, { signal }).catch(() => {})
       }
     }
