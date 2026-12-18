@@ -436,6 +436,15 @@ test('a request that cannot be sent ends only its connection', async t => {
   }
 })
 
+test('a reply that cannot be read is logged without its text', async t => {
+  const logged = t.mock.method(console, 'error', () => {})
+  const { shown } = start(t, one)
+  await shown()
+  here.socket.emit('message', 'SECRET chat text')
+  assert.equal(await shown(), '')
+  assert.deepEqual(logged.mock.calls.map(c => c.arguments), [["This machine's Orca not followed: a reply was not JSON"]])
+})
+
 test('a device that Orca cannot look up just now is tried again', async t => {
   t.mock.method(console, 'error', () => {})
   t.after(() => (here.state = 'on'))

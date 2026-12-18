@@ -106,7 +106,9 @@ function open(c, connection, gone = () => {}) {
         return up.resolve()
       }
       alive()
-      const reply = JSON.parse(opened.text)
+      let reply
+      // The parser's own error quotes the text, which can be the chat's.
+      try { reply = JSON.parse(opened.text) } catch { throw new Error('a reply was not JSON') }
       const stream = streams.get(reply.id)
       if (stream) {
         if (!reply.ok) { streams.delete(reply.id); rest(); return stream.onRefused(refusal(stream.method, reply.error)) }
