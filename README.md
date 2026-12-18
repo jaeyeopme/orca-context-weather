@@ -32,7 +32,8 @@ Orca prints what the plugin is granted and the `--approve <fingerprint>` to re-r
 The plugin runs as a trusted worker (its own Node.js process, with your user account's access). It reads no file of Orca's but the one that tells how to reach it, and asks nothing on a timer: Orca sends it what changes.
 
 - From Orca, over the connection its own clients (phone, another desktop) use: which tab is in front in the focused workspace, and the turns of the chat in it, which hold Orca's context report. At the start of a turn it may also ask for that chat's options (the size of its window) and its Claude session id.
-- From your paired Orca servers (the ones saved under Settings), the same, when the focused workspace has no tab on this machine and Orca doesn't list it as a local one. A connection closes a minute after the workspace left the view. For those Claude chats the cache is assumed to last 1 hour.
+- From your paired Orca servers (the ones saved under Settings), the same, when this machine's Orca has no tab of the focused workspace or can't be reached, and doesn't list the workspace as a local one. For those Claude chats the cache is assumed to last 1 hour.
+- A connection, to this machine's Orca or a server, closes a minute after nothing in view needs it.
 - Claude Code transcripts, `~/.claude/projects/*/<session id>.jsonl`, or the same in the folder of an account Orca manages: the last response's time, token counts and cache TTL.
 
 This uses the client modules shipped inside Orca, not a public API: when Orca changes them, the items disappear and `orca plugin logs jaeyeopme.context-weather` tells why. Nothing is sent anywhere but to your own Orcas.
@@ -44,14 +45,14 @@ This uses the client modules shipped inside Orca, not a public API: when Orca ch
 To undo it:
 
 1. Remove the plugin: `orca plugin uninstall jaeyeopme.context-weather`.
-2. Remove its two entries, which stay after that: `orca pair devices` lists them, `Context Weather` and the `Runtime <date>` it was made from, `orca pair revoke <id>` removes each.
+2. Remove its two entries, which stay after that: `orca pair devices` lists them, `Context Weather` and the `Runtime <date>` it was made from. `orca pair revoke <id>` with the id of `Runtime <date>` removes both; if `Context Weather` is still listed, revoke it too.
 3. Restart Orca. Its port is closed to the network again, unless another device you paired over the network is left.
 
 Good to know:
 
 - Orca shows its notice about a new remote access link when the device is made. Like any paired desktop the device could do everything in Orca; the plugin only reads.
 - Its key is in the plugin's encrypted store, so this needs the OS key store (Keychain, Credential Manager, a Linux keyring).
-- If you revoke the device but keep the plugin, it doesn't make another: chats on this machine then don't show, those on paired servers do. If a remote access link of yours is still unused, the plugin leaves it alone and pairs at its next start after you used or revoked it.
+- If you revoke the device but keep the plugin, it doesn't make another: chats on this machine then don't show, those on paired servers do. If a remote access link of yours is still unused, the plugin leaves it alone and pairs once you used or revoked it. If pairing fails after Orca made the link, it tries again only at its next start.
 
 ## Where it works
 
