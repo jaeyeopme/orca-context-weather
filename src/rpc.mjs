@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import timers from 'node:timers/promises'
 import { AGENTS, contextFill, dataDir, sessionCache } from './cache.mjs'
 import { hereConnection } from './pairing.mjs'
 
@@ -267,8 +268,10 @@ async function followFront(link, workspaceId, here, signal, tell) {
     tell(tab ? known.get(chat)?.row ?? null : tabs.length ? null : undefined)
     if (tab) stopChat = followChat(link, tab, here, tell)
   }, refuse)
-  const aborted = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
-  const err = await Promise.race([link.closed, refused, aborted.then(() => null)])
+  const leave = () => refuse()
+  signal.addEventListener('abort', leave)
+  const err = await Promise.race([link.closed, refused])
+  signal.removeEventListener('abort', leave)
   stopChat()
   stop()
   if (err) throw err
@@ -302,8 +305,8 @@ export function watch(workspaceId, { secrets, mayBeElsewhere, show, log }) {
         if (!unknown) log(`${name} not followed: ${err.message}`)
         tell(id, undefined)
         onRow(undefined)
-        if (unknown) return
-        await new Promise(resolve => setTimeout(resolve, RETRY_MS))
+        if (unknown || err.cause === 'given up') return
+        await timers.setTimeout(RETRY_MS, undefined, { signal }).catch(() => {})
       }
     }
   }

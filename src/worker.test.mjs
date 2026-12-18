@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setImmediate as settled } from 'node:timers/promises'
+import timers, { setImmediate as settled } from 'node:timers/promises'
 import { fakeOrcas, tempDir } from './fixtures.mjs'
 
 const dir = tempDir()
@@ -430,14 +430,32 @@ test('a device that Orca cannot look up just now is tried again', async t => {
   assert.equal(await wait(10_000), '☀ Clear 21% ◕ Cache 49m')
 })
 
+test('no timer is left when the worker stops while it waits to try again', async t => {
+  t.mock.method(console, 'error', () => {})
+  t.after(() => (here.state = 'on'))
+  t.after(deactivate)
+  here.state = 'off'
+  const open = () => process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
+  const before = open()
+  activate({ events: { on() {} }, host: { call: async method =>
+    method === 'workspace.readContext' ? { workspaceId: one.id } : method === 'workspace.list' ? { workspaces: [{ ...one, hostId: 'local' }] } : { value: '{"deviceId":"d"}' } } })
+  await settled()
+  // The clock and the wait.
+  assert.equal(open(), before + 2)
+  deactivate()
+  await settled()
+  assert.equal(open(), before)
+})
+
 // The last one: a refused device is not offered again until the next start.
 test("a device that was revoked takes this machine's chats off the bar, and no other is made", async t => {
   const logged = t.mock.method(console, 'error', () => {})
   Object.assign(here, { state: 'refuses', why: 'device_revoked' })
-  const { shown, wait } = start(t, one)
+  const { shown, wait } = start(t, one), waits = t.mock.method(timers, 'setTimeout')
   assert.equal(await shown(), '')
   const { socket } = here
   assert.equal(await wait(10_000), '')
   assert.equal(here.socket, socket)
+  assert.equal(waits.mock.callCount(), 0)
   assert.match(logged.mock.calls.at(-1).arguments[0], /"Context Weather" was revoked/)
 })
