@@ -203,9 +203,10 @@ async function rowIn(call, { sessionId, agent }, page, here) {
   let row = rowOf(turn ? { ...page, latestTurn: { ...turn, turn: { ...turn.turn, contextUsage: usage } } } : page, before.row)
   if (here && agent === 'claude') {
     // A /clear gives the chat another Claude session, so its id is asked for once a turn.
-    if (!native || native.turn !== turn?.itemId) native = { turn: turn?.itemId, id: (await call('agentSession.history', { sessionId, direction: 'tail', limit: 1 })).providerSession?.id }
+    // A new chat has none until Claude has started: asked for again at its next frame.
+    if (!native?.id || native.turn !== turn?.itemId) native = { turn: turn?.itemId, id: (await call('agentSession.history', { sessionId, direction: 'tail', limit: 1 })).providerSession?.id }
     // The transcript has the TTL, and moves within a long turn.
-    const cache = sessionCache(native.id)
+    const cache = native.id ? sessionCache(native.id) : null
     row = cache ? { context: contextFill({ used: usage?.used, window: { tokens: window } }, cache), cache } : row ?? { context: null, cache: null }
   }
   row &&= { ...row, agent }

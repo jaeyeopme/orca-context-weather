@@ -113,6 +113,20 @@ test('a Claude chat of this machine without a transcript is taken for one on the
   assert.equal(await look(fresh), '❄ Cache cold')
 })
 
+test('a chat whose Claude session is named only during its first turn has its transcript from then on', async t => {
+  const ws = { id: 'p::/unnamed' }
+  here.chats.push(chat(ws, 'unnamed'))
+  here.pages.unnamed = page(100_000, ago(10))
+  // What a search for a session without a name would find.
+  transcript('undefined', answer(ago(2), 1000))
+  transcript('named', answer(ago(2), 100_000, { ephemeral_5m_input_tokens: 1 }))
+  const { look, after } = start(t, one)
+  assert.equal(await look(ws), '☁ Cloudy 25% ◕ Cache 50m')
+  here.native.unnamed = 'named'
+  here.pages.unnamed = page(100_000, ago(9))
+  assert.equal(await after(here), '☁ Cloudy 25% ◑ Cache 3m')
+})
+
 test('an Antigravity chat of this machine shows its context alone', async t => {
   const ws = { id: 'p::/agy' }
   here.chats.push(chat(ws, 'agy-here', { agent: 'antigravity' }))
