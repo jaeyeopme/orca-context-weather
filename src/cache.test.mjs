@@ -63,8 +63,14 @@ test('contextFill: the transcript wins when newer than the report, or while ther
   assert.equal(contextFill(null, { lastAt: 1, tokens: 5 }), null)
 })
 
-test('render: an Antigravity chat counts up to 512k and has no cache item', () => {
-  assert.equal(plain(render({ agent: 'antigravity', context: { tokens: 300_000, window: 1_000_000 }, cache: ago(1) }, t0)), '☂ Showers 59%')
+test('render: an Antigravity chat counts up to 512k, or the limit given, and has no cache item', () => {
+  const agy = { agent: 'antigravity', context: { tokens: 300_000, window: 1_000_000 }, cache: ago(1) }
+  assert.equal(plain(render(agy, t0)), '☂ Showers 59%')
+  assert.equal(plain(render(agy, t0, 750_000)), '☁ Cloudy 40%')
+  // Never past the window Orca reports.
+  assert.equal(plain(render(agy, t0, 2_000_000)), '☁ Cloudy 30%')
+  // A Claude chat has its own window.
+  assert.equal(render({ context: fill(37), cache: ago(10) }, t0, 100_000).context.tooltip, '148k / 400k of context')
 })
 
 test('render: weather and countdown in two items, sizes in the tooltip', () => {

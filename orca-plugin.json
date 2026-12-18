@@ -30,6 +30,16 @@
       {
         "on": "workspace.changed"
       }
+    ],
+    "settings": [
+      {
+        "key": "agyCompactsAt",
+        "title": "Antigravity compacts at (tokens)",
+        "description": "Where an Antigravity chat counts up to. agy compacts at 512000 by itself; change this only if you moved that with AGY_CLI_AUTO_COMPACT_OVERRIDE.",
+        "type": "integer",
+        "default": 512000,
+        "minimum": 1000
+      }
     ]
   },
   "capabilities": [
@@ -38,6 +48,9 @@
     },
     {
       "kind": "secrets:own"
+    },
+    {
+      "kind": "settings:own"
     }
   ]
 }

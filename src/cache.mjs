@@ -11,7 +11,8 @@ export const dataDir = (platform = process.platform, env = process.env, home = h
   : join(env.XDG_CONFIG_HOME || join(home, '.config'), 'orca')
 const HOUR = 3600_000
 export const AGENTS = ['claude', 'antigravity']
-// shortcut: agy's own compaction limit (max_token_limit in its checkpoint config) for the Gemini 4 models; Orca reports the model's 1M. Read it per chat if a model with another limit matters.
+// agy's own compaction limit (max_token_limit in its checkpoint config) for the Gemini 4 models; Orca reports the model's 1M.
+// shortcut: one limit for every agy chat, the person's setting when they moved it; read it per chat if agy starts to report it.
 const AGY_COMPACTS_AT = 512_000
 const TAIL_BYTES = 512 * 1024
 // shortcut: gives up past 32MB from the end (shows plain "cache cold"); read the whole file if that turns up.
@@ -124,14 +125,14 @@ const past = (ms, now) => now - ms < 24 * HOUR ? hhmm(ms) : new Date(ms).toLocal
 const short = n => (n >= 999_500 ? `${(n / 1e6).toFixed(1).replace('.0', '')}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 
 // The status bar items for the focused workspace's chat ({ context, cache } or null) at `now`, by item id.
-// Two items, icon and text together: separate items sit ~20px apart in Orca.
-export function render(row, now) {
+// Two items, icon and text together: separate items sit ~20px apart in Orca. `agyCompactsAt`: where an Antigravity chat counts up to.
+export function render(row, now, agyCompactsAt = AGY_COMPACTS_AT) {
   const hidden = { visible: false }
   if (!row) return { context: hidden, cache: hidden }
   let context = hidden
   if (row.context) {
     const { tokens } = row.context
-    const window = row.agent === 'antigravity' ? Math.min(row.context.window, AGY_COMPACTS_AT) : row.context.window
+    const window = row.agent === 'antigravity' ? Math.min(row.context.window, agyCompactsAt) : row.context.window
     const percent = Math.round((tokens / window) * 100)
     const f = FORECAST.find(b => percent < b.upTo)
     context = { visible: true, text: `${f.icon}${GAP}${f.word} ${percent}%`, tone: 'accent', tooltip: `${short(tokens)} / ${short(window)} of context` }

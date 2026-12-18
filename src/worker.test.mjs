@@ -42,10 +42,11 @@ transcript('n3', answer(ago(20), 1000), { type: 'system', subtype: 'compact_boun
 // after() sends what changed on an Orca, wait() lets time pass. `drawn` is every text drawn since the last look().
 function start(t, focused, device = '{"deviceId":"d"}') {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: t0 })
-  const items = {}, drawn = []
-  let changed
+  const items = {}, drawn = [], settings = { agyCompactsAt: 512_000 }
+  let changed, set
   activate({
     events: { on: (_, f) => (changed = f) },
+    settings: { get: async key => settings[key], onDidChange: f => (set = f) },
     host: { call: async (method, item) => {
       if (method === 'workspace.readContext') return { workspaceId: focused.id }
       if (method === 'workspace.list') return { workspaces: [one, two, focused] }
@@ -68,10 +69,14 @@ function start(t, focused, device = '{"deviceId":"d"}') {
   }
   const after = orca => { push(orca); return shown() }
   const wait = ms => { t.mock.timers.tick(ms); return shown() }
-  return { look, shown, after, wait, drawn }
+  // The person changes a setting of the plugin.
+  const setting = (key, value) => { settings[key] = value; set({ key }); return shown() }
+  return { look, shown, after, wait, setting, drawn }
 }
 
 const serve = (...list) => servers.splice(0, Infinity, ...list)
+// The plugin's settings as Orca gives them where a test starts the worker itself.
+const unset = { get: async () => 512_000, onDidChange() {} }
 
 test('a chat on this machine shows without any event, and counts down without asking anything', async t => {
   const { shown, wait } = start(t, one)
@@ -247,7 +252,10 @@ test("a server's chat in front shows, also right after a switch, with other serv
 test("a server's Antigravity chat shows its context alone", async t => {
   const ws = { id: 'r::agy' }, done = { ...estimate(100_000), window: { tokens: 400_000 } }
   serve({ id: 'agy', state: 'on', chats: [chat(ws, 'agy', { agent: 'antigravity' })], pages: { agy: { items: [], latestTurn: { itemId: 't', turn: { state: 'completed', contextUsage: done } } } } })
-  assert.equal(await start(t, one).look(ws), '☁ Cloudy 25%')
+  const { look, setting } = start(t, one)
+  assert.equal(await look(ws), '☁ Cloudy 25%')
+  // Counted against where the person's agy compacts, at once.
+  assert.equal(await setting('agyCompactsAt', 200_000), '☂ Showers 50%')
 })
 
 test("a server chat keeps its figures when a turn starts, then follows the turn's estimate, also one sent beside the turn", async t => {
@@ -393,10 +401,11 @@ test('the worker lives on when Orca refuses every call, and logs why once', asyn
   t.after(deactivate)
   const logged = t.mock.method(console, 'error', () => {})
   let tick
-  activate({ events: { on: (_, f) => (tick = f) }, host: { call: async () => { throw new Error('no consent') } } })
+  const refuse = async () => { throw new Error('no consent') }
+  activate({ events: { on: (_, f) => (tick = f) }, settings: { get: refuse, onDidChange() {} }, host: { call: refuse } })
   await tick()
   await tick()
-  assert.deepEqual(logged.mock.calls.map(c => c.arguments), [['Workspace in focus not known: no consent'], ['Status bar not drawn: no consent']])
+  assert.deepEqual(logged.mock.calls.map(c => c.arguments), [['Settings not read: no consent'], ['Workspace in focus not known: no consent'], ['Status bar not drawn: no consent']])
 })
 
 test('a workspace that is named late does not replace the one focused since', async t => {
@@ -404,7 +413,7 @@ test('a workspace that is named late does not replace the one focused since', as
   const asked = [], drawn = []
   let changed
   activate({
-    events: { on: (_, f) => (changed = f) },
+    events: { on: (_, f) => (changed = f) }, settings: unset,
     host: { call: async (method, item) =>
       method === 'workspace.readContext' ? new Promise((resolve, reject) => asked.push({ resolve, reject }))
       : method === 'workspace.list' ? { workspaces: [] }
@@ -467,7 +476,7 @@ test('no timer is left when the worker stops while it waits to try again', async
   here.state = 'off'
   const open = () => process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
   const before = open()
-  activate({ events: { on() {} }, host: { call: async method =>
+  activate({ events: { on() {} }, settings: unset, host: { call: async method =>
     method === 'workspace.readContext' ? { workspaceId: one.id } : method === 'workspace.list' ? { workspaces: [{ ...one, hostId: 'local' }] } : { value: '{"deviceId":"d"}' } } })
   await settled()
   // The clock and the wait.

@@ -15,9 +15,9 @@ const log = text => {
 }
 
 export default function activate(orca) {
-  let row = null, drawn = '', focused, reads = 0, unwatch = () => {}
+  let row = null, drawn = '', focused, reads = 0, unwatch = () => {}, agyCompactsAt
   const draw = () => {
-    const items = render(row, Date.now()), text = JSON.stringify(items)
+    const items = render(row, Date.now(), agyCompactsAt), text = JSON.stringify(items)
     if (text === drawn) return
     drawn = text
     Promise.all(Object.entries(items).map(([id, item]) => orca.host.call('statusBar.update', { id, ...item })))
@@ -52,6 +52,12 @@ export default function activate(orca) {
       show(null)
     }
   }
+  // A setting, as agy tells nobody where it compacts and Orca passes a worker no variable such as AGY_CLI_AUTO_COMPACT_OVERRIDE.
+  const setting = () => orca.settings.get('agyCompactsAt').then(
+    at => { agyCompactsAt = at > 0 ? at : undefined; draw() },
+    err => log('Settings not read: ' + err.message))
+  orca.settings.onDidChange(setting)
+  setting()
   orca.events.on('workspace.changed', focus)
   // An Orca older than 1.4.304 may send a restarted worker no event.
   focus()
