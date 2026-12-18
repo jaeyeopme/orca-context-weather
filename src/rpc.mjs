@@ -204,9 +204,11 @@ async function rowIn(call, { sessionId, agent }, page, here) {
   if (here && agent === 'claude') {
     // A /clear gives the chat another Claude session, so its id is asked for once a turn.
     // A new chat has none until Claude has started: asked for again at its next frame.
-    if (!native?.id || native.turn !== turn?.itemId) native = { turn: turn?.itemId, id: (await call('agentSession.history', { sessionId, direction: 'tail', limit: 1 })).providerSession?.id }
+    if (!native?.id || native.turn !== turn?.itemId) native = { turn: turn?.itemId, id: (await call('agentSession.history', { sessionId, direction: 'tail', limit: 1 }).catch(() => null))?.providerSession?.id }
     // The transcript has the TTL, and moves within a long turn.
-    const cache = native.id ? sessionCache(native.id) : null
+    let cache = null
+    // Without the id or the file (one can go while it is read) the row is Orca's report alone, until the next frame.
+    try { if (native.id) cache = sessionCache(native.id) } catch {}
     row = cache ? { context: contextFill({ used: usage?.used, window: { tokens: window } }, cache), cache } : row ?? { context: null, cache: null }
   }
   row &&= { ...row, agent }

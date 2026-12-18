@@ -21,12 +21,12 @@ const MODULES = [
 
 // What an Orca replies. `orca`: { chats: the tabs, each with its `worktree`, front: the session id of the tab in front, else the first,
 //   pages: session id → its page, live: session id → contextUsage of a batch, native: session id → the agent's own session id,
-//   options: session id → contextUsage.current, without it they are refused as an older one might, fails: the code every call is refused with }.
+//   options: session id → contextUsage.current, without it they are refused as an older one might, fails: the code every call is refused with, refuses: a method that is }.
 // `asked` collects the methods, `subs` the open subscriptions.
 function answer(orca, method, params, pushed) {
-  const { chats = [], pages = {}, live = {}, native = {}, options, front, fails } = orca
+  const { chats = [], pages = {}, live = {}, native = {}, options, front, fails, refuses } = orca
   const tabs = chats.filter(c => c.worktree === params.worktree)
-  const result = fails ? null
+  const result = fails || refuses === method ? null
     : method === 'session.tabs.subscribe' ? { type: pushed ? 'updated' : 'snapshot', tabs, activeTabId: (tabs.find(t => t.sessionId === front) ?? tabs[0])?.id }
     : method === 'agentSession.subscribe' && pushed ? { type: 'batch', batch: { items: pages[params.sessionId].items }, latestTurn: pages[params.sessionId].latestTurn, contextUsage: live[params.sessionId] }
     : method === 'agentSession.subscribe' ? { type: 'snapshot', page: pages[params.sessionId] }

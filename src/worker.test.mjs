@@ -127,6 +127,25 @@ test('a chat whose Claude session is named only during its first turn has its tr
   assert.equal(await after(here), '☁ Cloudy 25% ◑ Cache 3m')
 })
 
+test("a chat without its session id or its transcript shows Orca's report, over the same connection", async t => {
+  t.after(() => delete here.refuses)
+  const ws = { id: 'p::/unread' }
+  here.chats.push(chat(ws, 'unread'))
+  here.pages.unread = page(100_000, ago(10))
+  here.native.unread = 'unread'
+  // Found, but can't be read.
+  mkdirSync(join(dir, '.claude/projects/-p/unread.jsonl'))
+  const { look, after } = start(t, one)
+  here.refuses = 'agentSession.history'
+  assert.equal(await look(ws), '☁ Cloudy 25% ◕ Cache 50m')
+  const { socket } = here
+  delete here.refuses
+  here.pages.unread = page(200_000, ago(5))
+  assert.equal(await after(here), '☂ Showers 50% ◕ Cache 55m')
+  assert.equal(here.socket, socket)
+  assert.ok(!socket.closed)
+})
+
 test('an Antigravity chat of this machine shows its context alone', async t => {
   const ws = { id: 'p::/agy' }
   here.chats.push(chat(ws, 'agy-here', { agent: 'antigravity' }))
