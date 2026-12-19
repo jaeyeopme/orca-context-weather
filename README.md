@@ -14,7 +14,7 @@ I made it because I wanted to know when to compact, not study my token usage.
 | Filling up, cache half gone | <img src="docs/showers.png" height="28" alt="Showers 62%, Cache 28m"> |
 | Nearly full, cache expired | <img src="docs/cold.png" height="28" alt="Compact soon 93%, Cache cold since 18:10"> |
 
-It follows the chat tab in front of the focused workspace, as it changes. When something else is in front (a terminal, say), it shows nothing.
+It follows the chat tab in front of the focused workspace, within about two seconds. When something else is in front (a terminal, say), it shows nothing. Only chats on this machine are shown, [not those on a paired Orca server](#where-it-works).
 
 - **Context**: how full the context window is, as a forecast (☀︎ Clear, ☁︎ Cloudy, ☂︎ Showers, ☇︎ Storm, ↯︎ Compact soon). Hover for the token counts.
 - **Cache**: time left before the prompt cache expires. The pie empties as it runs out (◕ ◑ ◔); once cold it reads `❄︎ Cache cold since 18:10` (after a day the date, `since Dec 3`), and the next message re-reads the whole context. Claude only: Gemini's cache has no set lifetime to count down, so an Antigravity chat shows its context alone.
@@ -38,38 +38,31 @@ Orca prints what the plugin is granted and the `--approve <fingerprint>` to re-r
 
 ## What it reads
 
-The plugin runs as a trusted worker (its own Node.js process, with your user account's access). It reads no file of Orca's but the one that tells how to reach it, and asks nothing on a timer: Orca sends it what changes.
+The plugin runs as a trusted worker (its own Node.js process, with your user account's access). It only reads local files, once a second. It writes nothing, opens no network connection, and doesn't touch Orca's pairing, its saved servers or any credentials.
 
-- From Orca, over the connection its own clients (phone, another desktop) use: which tab is in front in the focused workspace, and the turns of the chat in it, which hold Orca's context report. At the start of a turn it may also ask for that chat's options (the size of its window) and its Claude session id.
-- From your paired Orca servers (the ones saved under Settings), the same, when this machine's Orca has no tab of the focused workspace or can't be reached, and doesn't list the workspace as a local one. For those Claude chats the cache is assumed to last 1 hour.
-- A connection, to this machine's Orca or a server, closes a minute after nothing in view needs it.
-- Claude Code transcripts, `~/.claude/projects/*/<session id>.jsonl`, or the same in the folder of an account Orca manages: the last response's time, token counts and cache TTL.
+- Orca's session database, `agent-session-domain.db` in Orca's data folder (`~/Library/Application Support/orca` on macOS, `%APPDATA%\orca` on Windows, `~/.config/orca` on Linux), opened read-only with Node's built-in SQLite. From it: which chats are open, their agent, name, workspace, account folder and session id, and the token counts Orca last recorded for each.
+- The tab layout Orca saves, in the same folder: the active profile's id in `orca-profile-index.json`, and which tab is in front in `profiles/<id>/profile-state.db`, also opened read-only.
+- Claude Code transcripts, `~/.claude/projects/*/<session id>.jsonl`, or the same in the folder of an account Orca manages: the last response's time, token counts and cache TTL. A chat without a transcript is assumed to have the 1-hour cache.
+- From Orca's plugin API: the focused workspace, the list of workspaces, and the plugin's own setting.
 
-This uses the client modules shipped inside Orca, not a public API: when Orca changes them, the items disappear and `orca plugin logs jaeyeopme.context-weather` tells why. Nothing is sent anywhere but to your own Orcas.
+**Neither database is a public API.** Orca can change its schema in any version. The items then disappear, and `orca plugin logs jaeyeopme.context-weather` tells why.
 
-### The device it adds to your Orca
+### Upgrading from 0.10.0
 
-**Installing the plugin opens Orca's port to your network.** Orca only sends changes to a paired device, so on its first start the plugin pairs itself with the Orca on this machine, once, and for that Orca makes its port (6768 unless taken) reachable from other machines on your network, now and at every later start. Only paired devices get in. If you have paired a phone on your network or another desktop, it already was open.
+0.10.0 paired itself with the Orca on your machine, which also opened Orca's port to your network. 0.11.0 does neither, but a plugin update can't take back what is already there:
 
-To undo it:
-
-1. Remove the plugin: `orca plugin uninstall jaeyeopme.context-weather`.
-2. Remove its two entries, which stay after that: `orca pair devices` lists them, `Context Weather` and the `Runtime <date>` it was made from. `orca pair revoke <id>` with the id of `Runtime <date>` removes both; if `Context Weather` is still listed, revoke it too.
-3. Restart Orca. Its port is closed to the network again, unless another device you paired over the network is left.
-
-Good to know:
-
-- Orca shows its notice about a new remote access link when the device is made. Like any paired desktop the device could do everything in Orca; the plugin only reads.
-- Its key is in the plugin's encrypted store, so this needs the OS key store (Keychain, Credential Manager, a Linux keyring).
-- If you revoke the device but keep the plugin, it doesn't make another: chats on this machine then don't show, those on paired servers do. If a remote access link of yours is still unused, the plugin leaves it alone and pairs once you used or revoked it. If pairing fails after Orca made the link, it tries again only at its next start.
+1. Update the plugin first.
+2. Run `orca pair devices`. It lists two leftover entries, `Context Weather` and the `Runtime <date>` it was made from.
+3. Run `orca pair revoke <id>` with the id of `Runtime <date>`, which removes both. If `Context Weather` is still listed, revoke it too. Other `Runtime <date>` entries can be devices you paired yourself: the plugin's is the one from when 0.10.0 first ran.
+4. Restart Orca. Only then is its port closed to the network again, unless another device you paired over the network is left.
 
 ## Where it works
 
-macOS, Windows and Linux with Orca 1.4.288 or newer. A paired server can be on any of them.
+macOS, Windows and Linux with Orca 1.4.288 or newer.
 
-- Run so far: on a Mac (Apple silicon, Orca 1.4.313) with its own chats and those of a Linux and a Windows server. Not tried since it pairs itself: the plugin on Windows or Linux, and older versions of Orca.
+- Run so far: on a Mac (Apple silicon, Orca 1.4.314). Not tried in this version: Windows, Linux, and older versions of Orca.
 - Only chat tabs are shown, not Claude running in a terminal.
-- Chats on an SSH host or in WSL run on an Orca server that Orca sets up there, so they should show like those of a paired server; not tried.
+- Chats on a paired Orca server are not shown, nor those on an SSH host or in WSL, which run on an Orca server that Orca sets up there. Orca has no public API for them yet ([stablyai/orca#37615](https://github.com/stablyai/orca/issues/37615)).
 - Linux needs a font with the symbols, such as `fonts-dejavu-core`. With the Liberation fonts installed (Ubuntu's default) the cache pies come out small.
 
 ## Develop
@@ -77,8 +70,7 @@ macOS, Windows and Linux with Orca 1.4.288 or newer. A paired server can be on a
 ```sh
 orca plugin validate .
 orca plugin test .            # or: node --test
-# what the bar shows in a workspace, from the real Orca; pairs a device of its own (see the file)
-ELECTRON_RUN_AS_NODE=1 /Applications/Orca.app/Contents/MacOS/Orca scripts/live-check.mjs <workspace id>
+node scripts/live-check.mjs   # what the bar would show for each open chat on this machine
 orca plugin dev watch .       # load this folder into Orca and stream its logs
 ```
 
