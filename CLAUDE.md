@@ -7,23 +7,16 @@ Orca plugin (`local.context-weather`): shows the focused workspace's Claude or A
 
 ## How it fits together
 No build step and no dependencies: plain ESM run by Orca as a trusted worker (`orca-plugin.json` → `src/worker.mjs`).
-- `src/worker.mjs` only wires things: on `workspace.changed` it calls `watch(workspaceId)` for the focused workspace, which hands it a row whenever that changes; `render(row)` → one `statusBar.update` per item. Its only timer redraws the time left and reads nothing.
-- `src/rpc.mjs` follows the chat in front, on this machine's Orca and on paired servers alike: `open` (one WebSocket per Orca, with calls and subscriptions) → `followFront` (`session.tabs.subscribe`) → `followChat` (`agentSession.subscribe`) → `rowIn` → the pure `rowOf(page)`, the row `render` takes.
-- `src/pairing.mjs` makes and keeps the device the plugin signs in with on this machine.
-- `src/cache.mjs` holds the logic of the bar and the transcripts. `render(row, now)` and `cacheOf(text)` are pure, so they are tested without Orca; `findTranscript(id, from)` takes folders so tests point it at temp files.
-- `src/worker.test.mjs` runs the whole worker against the fake Orcas in `src/fixtures.mjs` (real transcripts, fake host and Orcas) and checks the bar's text. The fake has no encryption and its replies are copies: after an Orca update look at a real chat and a real server too.
+- `src/worker.mjs` only wires things: every second and on `workspace.changed` it runs `rowInFront(workspace)` → `render(row)` → one `statusBar.update` per item, when the items changed.
+- `src/cache.mjs` holds all the logic: `frontTabs` + `openChats` → `chatsIn` (focused workspace) → `rowOf` (`sessionCache` + `contextFill`) → `render`. `render(row, now)` and `cacheOf(text)` are pure, so they are tested without Orca; the I/O functions take a path (`openChats(db)`, `findTranscript({ id, home })`) so tests point them at temp files.
+- `src/worker.test.mjs` runs the whole worker (real files and SQLite from `src/fixtures.mjs`, fake host) and checks the bar's text. The fake's schema is a copy: after an Orca update look at a real chat too.
 - The keys `render` returns are the `statusBarItems` ids in `orca-plugin.json`; change them together.
 
 ## Where the data comes from
-- No Orca database and no polling, both turned down by the owner (2026-12): everything of Orca's comes from its runtime RPC, by subscription. If that fails the items hide and the cause is logged once; don't add a fallback that polls.
-- Orca's local socket (the one the `orca` CLI uses) refuses subscriptions: only `browser.screencast` streams there (`runtime-rpc-request-admission.ts`, read in 1.4.313). Its WebSocket streams, for paired devices. So the plugin pairs itself: `pairing.createOffer` over the local socket, sign in with that token, `pairing.registerDeviceKey` with the name `Context Weather`, from then on with the key (in `secrets`). The token's row `Runtime <date>` has to stay: without it the key's row doesn't count as paired.
-  - `createOffer` opens Orca's port to the network when it isn't, and a device seen once keeps it open at every start. The owner chose this for every machine (2026-12-19), so the README says it first, with how to undo it. Orca binds its WebSocket anew for it (`widenWebSocketBind`): clients are cut off, and the port moves when another process has it, so `endpointOf` reads the metadata again after the offer and at every connection.
-  - A device the user revoked is not replaced; only the refusal `device_revoked` means that (`registry_unavailable` and the rest are tried again). One unused link of the user's is not touched (`createOffer` would hand it out again).
-  - A failure before `createOffer` is tried again like a lost connection; one after it stays until the next start, as every offer leaves a notice. Such an error has the cause `given up`, which ends `follow`.
-- The modules are Orca's own client ones, from `process.resourcesPath + /app.asar.unpacked/out`. Never log a reply: it holds chat text. Don't use the `orca` CLI for this (130 MB per call).
-- Tab in front: `session.tabs.subscribe`'s `activeTabId`. Orca keeps it per client, and one that never picked a tab gets that of the window: never call `session.tabs.activate`.
-- Turns: a frame of `agentSession.subscribe` has a `page` (snapshot, reset) or a `batch`; `latestTurn` has the context report at the end of a turn, an estimate while it runs, and `contextUsage` beside a batch is a newer estimate (null takes it back). An estimate has no window: the chat's last one counts, else its options (`contextUsage.current`), asked once a turn. `agentSession.history` is asked once a turn for the Claude session id, which names the transcript and isn't in the frames.
-- Connections: Orca pings every 15 s; after 45 s without, or when a subscription ends, the connection is dropped and tried again 10 s later while the workspace is in view. It closes 60 s after the last subscription. All saved servers are followed at once and the first that has the workspace's tabs wins, so one that is off doesn't hide the rest; it is not tried again once another has them.
+- Strictly local and read-only (owner's decision 2026-12-19, after Orca's plugin directory held 0.10.0: jaeyeopme/orca-context-weather#1). Never again: pairing, Orca's private RPC or sockets, its internal modules, its saved servers or credentials. Chats on paired servers show nothing, not a guess, until Orca has a public host API for them (stablyai/orca#37615).
+- Open chats and Orca's per-turn context report: `agent-session-domain.db` in Orca's data folder (`dataDir`; all profiles share it): `agent_session_records`, `agent_session_tabs`, `journal_items`, `journal_chat_state`, read with `node:sqlite`, read-only, opened and closed per tick. Not a public API. A turn gets its report at the end, but a window that changed while it runs, so the window is that of the newest turn that has one, as Orca reads it too.
+- Chat in front: no plugin API tells it, so `frontTabs` reads `activeTabId` of the `tabGroups` parts of `workspaceSession` in `profiles/<active>/profile-state.db`; the copy in `profile_state_documents` is stale. In a split workspace the group in `activeGroupIdByWorktree` counts. Servers' layouts are in another domain, `workspaceSessionsByHostId`, left unread. If the layout can't be read the items hide and the cause is logged once; don't fall back to the latest chat.
+- Cost and delay (2026-12-19, Orca 1.4.314): a tab switch shows after 1.2 to 2.2 s, median 1.7 (45 switches), of which Orca takes 1.17 s to save the layout, so polling faster gains little. The worker takes 0.5 to 0.7% of a core.
 - Cache countdown: Claude Code transcripts `~/.claude/projects/*/<session id>.jsonl` (last main-thread usage but not the `<synthetic>` records Claude Code adds itself, mostly tool calls made inside a script, TTL from `cache_creation.ephemeral_1h/5m`, `compact_boundary`). A transcript is read again only when its size or mtime changed.
   Managed accounts keep their home under Orca's claude-profiles, but transcripts can be in ~/.claude, so both are searched.
 - Antigravity (agy) chats: Orca's report alone, always `estimate` (within about 2% of agy's own count in the 8 chats measured 2026-12-18), also after the turn. A compaction is a `status` item in the journal.
@@ -34,10 +27,10 @@ No build step and no dependencies: plain ESM run by Orca as a trusted worker (`o
   The fill counts against 512k, not the 1M window Orca reports: `max_token_limit` in agy's checkpoint config, also in each Gemini 4 call it records. Others saw agy compact at 511-570k (google-antigravity/antigravity-cli#1812); if agy or Orca starts to report a smaller window, that one counts.
   Orca's 1M is agy's own `usage_update.size`, stored as it comes (`acp-context-usage.ts`, 1.4.313); ACP has no field for where an agent compacts. The owner asked why the two differ (2026-12-19), so the README has a section on it.
   The limit is the setting `agyCompactsAt` (default 512000), for people who moved it with `AGY_CLI_AUTO_COMPACT_OVERRIDE`. Not read from the variable: Orca starts a worker with a short allowlist of variables (`plugin-worker-env.ts`), while agy gets the login shell's. Not read from agy's conversation database either: its format is agy's own. From #1812, not run here: `agy acp` follows the variable since 1.6.0 and stops at 75% of the window (786,432) whatever it says.
-- Claude chats on a paired server (bots): their transcripts can't be read, so the cache counts from the report's `capturedAt` (or the turn's `completedAt` when that is earlier) with 1 h assumed; a turn with `outcome` `failure`, or under 0.5 s as a command that asks the model nothing, keeps the chat's last cache. A `compaction` status item makes it cold only while it is the last of its turn.
-- SSH hosts, WSL and recipe VMs (read in Orca 1.4.302's code, not run): Orca opens no chat tab on them directly, it sets up its own server there, which is then a saved environment like a paired one.
-- Oldest Orca, `engines.orca`: 1.4.288, the first with `pairing.listDevices` and `pairing.revokeDevice` (read in its source, not run).
-- Focused workspace: `workspace.readContext`, asked at the start and on `workspace.changed` (an Orca older than 1.4.304 may send a restarted worker none).
+- A Claude chat without a readable transcript counts from the report's `capturedAt` with 1 h assumed.
+- SSH hosts, WSL and recipe VMs (read in Orca 1.4.302's code, not run): Orca sets up its own server there, so their chats are a server's.
+- Oldest Orca, `engines.orca`: 1.4.288 (its source has the layout parts `frontTabs` reads; not run).
+- Focused workspace: `workspace.readContext`, asked at the start and on `workspace.changed` (an Orca older than 1.4.304 may send a restarted worker none), and every tick until it is found in `workspace.list`: Orca's DB names a git worktree by its path.
 
 ## Status bar constraints
 Decided 2026-12-09, after trying icon-only items with tones:
@@ -55,7 +48,7 @@ People get the newest version tag, not `main`: both `orca plugin install jaeyeop
 - Installed that way the plugin is `jaeyeopme.context-weather`, from this folder `local.context-weather`.
 
 ## Commands
-- Tests: `node --test` (Node 24 refuses a folder argument); one test: `node --test --test-name-pattern='rowOf'`
-- Real data on this machine: `ELECTRON_RUN_AS_NODE=1 /Applications/Orca.app/Contents/MacOS/Orca scripts/live-check.mjs <workspace id>...`
+- Tests: `node --test` (Node 24 refuses a folder argument); one test: `node --test --test-name-pattern='chatsIn'`
+- Real data on this machine: `node scripts/live-check.mjs`
 - Install: `orca plugin install <this folder> --json` (adds `--approve <fingerprint>` when the access or items change)
 - Look at it: `orca plugin shot local.context-weather --status-bar --out /tmp/x.png`; logs: `orca plugin logs local.context-weather`

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { cacheOf, contextFill, dataDir, findTranscript, render, sessionCache } from './cache.mjs'
-import { tempDir } from './fixtures.mjs'
+import { cacheOf, chatsIn, contextFill, dataDir, findTranscript, openChats, render, rowOf, sessionCache } from './cache.mjs'
+import { makeDb, record, report, tempDir, used } from './fixtures.mjs'
 
 const HOUR = 3600_000
 const t0 = Date.parse('2026-12-09T10:00:00Z')
@@ -73,6 +73,14 @@ test('render: an Antigravity chat counts up to 512k, or the limit given, and has
   assert.equal(render({ context: fill(37), cache: ago(10) }, t0, 100_000).context.tooltip, '148k / 400k of context')
 })
 
+test('rowOf: a Claude chat without a readable transcript is taken for one on the 1-hour cache, a new one for cold', () => {
+  const home = tempDir(), usage = { used: { kind: 'report', usedTokens: 100_000, capturedAt: t0 - 10 * 60_000 }, window: { tokens: 400_000 } }
+  // Found, but can't be read.
+  mkdirSync(join(home, 'projects/-p/folder.jsonl'), { recursive: true })
+  for (const id of [null, 'nope-' + Date.now(), 'folder']) assert.equal(plain(render(rowOf({ agent: 'claude', id, home, usage }), t0)), '☁ Cloudy 25% ◕ Cache 50m')
+  assert.equal(plain(render(rowOf({ agent: 'claude', id: null, home, usage: null }), t0)), '❄ Cache cold')
+})
+
 test('render: weather and countdown in two items, sizes in the tooltip', () => {
   assert.ok(Object.values(render(null, t0)).every(i => i.visible === false))
   const warm = render({ context: fill(37), cache: ago(10) }, t0)
@@ -107,12 +115,56 @@ test('render: where each forecast starts, and the last minute in seconds', () =>
   assert.match(plain(render({ cache: ago(60) }, t0)), /^❄ Cache cold since/)
 })
 
+test('chatsIn: the exact workspace id, for a git worktree the same folder but not a named workspace in it', () => {
+  const chats = [
+    { title: 'ws', workspaceId: 'p1::/w' },
+    { title: 'obs', workspaceId: 'p2::/o' },
+    { title: 'bike', workspaceId: 'p2::/o::workspace:x' },
+    { title: 'folder', workspaceId: 'folder:f1' },
+    { title: 'win', workspaceId: 'p3::C:\\Users\\a\\repo' },
+  ]
+  const titles = (ws) => chatsIn(chats, ws).map((c) => c.title)
+  assert.deepEqual(titles({ id: 'p2::/o::workspace:x', path: '/o' }), ['bike'])
+  assert.deepEqual(titles({ id: 'p2::/o', path: '/o' }), ['obs'])
+  assert.deepEqual(titles({ id: 'identity:wt2:local:z', path: '/w' }), ['ws'])
+  assert.deepEqual(titles({ id: 'identity:wt2:local:x', path: '/o' }), ['obs'])
+  assert.deepEqual(titles({ id: 'identity:wt2:local:y', path: 'C:\\Users\\a\\repo' }), ['win'])
+  assert.deepEqual(titles({ id: 'identity:wt2:local:z', path: '/w', hostId: 'local' }), ['ws'])
+  assert.deepEqual(titles({ id: 'identity:wt2:h:z', path: '/w', hostId: 'ssh:h' }), [])
+  assert.deepEqual(titles({ id: 'p1::/w', path: '/w', hostId: 'runtime:r' }), [])
+  // Without a chat of its own a named workspace must not show the one of the folder it is in.
+  assert.deepEqual(titles({ id: 'p1::/w::workspace:y', path: '/w', hostId: 'local' }), [])
+  assert.deepEqual(titles({ id: 'folder:f1', path: undefined }), ['folder'])
+  assert.deepEqual(titles({ id: 'identity:unlisted', path: undefined }), [])
+  assert.deepEqual(titles(undefined), [])
+})
+
+test('an Antigravity chat: context from Orca\'s estimate, none from before a compaction, no cache item', () => {
+  const db = join(tempDir(), 'orca.db'), agy = { provider: 'antigravity' }
+  const estimate = inputTokens => used({ kind: 'estimate', usage: { inputTokens, outputTokens: 0 }, capturedAt: t0 }, 1_000_000)
+  const compaction = "'" + JSON.stringify({ body: { kind: 'status', presentation: 'compaction' } }) + "'"
+  makeDb(db, `
+    insert into agent_session_records values ('s1', 'n1', ${record('open', agy)}), ('s2', 'n2', ${record('compacted', agy)}), ('s3', 'n3', ${record('claude')});
+    insert into agent_session_tabs values ('t1', 's1', 0), ('t2', 's2', 1), ('t3', 's3', 2);
+    insert into journal_chat_state values ('s1', 'e'), ('s2', 'e'), ('s3', 'e');
+    insert into journal_items values
+      ('s1', 'e', 1, 1, 0, 0, 0, ${compaction}), ('s1', 'e', 2, 2, 0, 1, 0, ${estimate(300_000)}),
+      ('s2', 'e', 1, 1, 0, 1, 0, ${estimate(300_000)}), ('s2', 'e', 2, 2, 0, 0, 0, ${compaction}),
+      ('s3', 'e', 1, 1, 0, 1, 0, ${estimate(300_000)}), ('s3', 'e', 2, 2, 0, 0, 0, ${compaction});`)
+  const chats = openChats(db)
+  const shown = chat => plain(render(rowOf(chat), t0))
+  assert.deepEqual(chats.slice(0, 2).map(shown), ['☂ Showers 59%', ''])
+  assert.equal(sessionCache(chats[0]).lastAt, t0)
+  // Claude's compaction is told by its transcript, which keeps the window.
+  assert.equal(chats[2].usage.window.tokens, 1_000_000)
+})
+
 test('sessionCache: finds the last response behind a line longer than the first read', () => {
   const home = tempDir()
   mkdirSync(join(home, 'projects', '-p'), { recursive: true })
   const big = line({ type: 'data-flow-records', blob: 'x'.repeat(2 * 1024 * 1024) })
   writeFileSync(join(home, 'projects', '-p', 'big.jsonl'), usage('2026-12-09T09:58:00Z', { input_tokens: 5 }) + '\n' + big + '\n')
-  assert.equal(sessionCache('big', [home])?.tokens, 5)
+  assert.equal(sessionCache({ id: 'big', home })?.tokens, 5)
 })
 
 test('sessionCache: a transcript is read again only when its size or time changed', () => {
@@ -123,7 +175,7 @@ test('sessionCache: a transcript is read again only when its size or time change
   const after = (text, time) => {
     writeFileSync(file, text)
     utimesSync(file, time, time)
-    return sessionCache('grow', [home])?.tokens
+    return sessionCache({ id: 'grow', home })?.tokens
   }
   assert.equal(after(line(5), 1000), 5)
   assert.equal(after(line(6), 1000), 5)
@@ -144,9 +196,32 @@ test('findTranscript: under the account home, in any project folder', () => {
   const home = tempDir()
   mkdirSync(join(home, 'projects', '-some-project'), { recursive: true })
   writeFileSync(join(home, 'projects', '-some-project', 'abc.jsonl'), '')
-  assert.equal(findTranscript('abc', [home]), join(home, 'projects', '-some-project', 'abc.jsonl'))
+  assert.equal(findTranscript({ id: 'abc', home }), join(home, 'projects', '-some-project', 'abc.jsonl'))
   mkdirSync(join(home, '.claude/projects/-p'), { recursive: true })
   writeFileSync(join(home, '.claude/projects/-p/def.jsonl'), '')
-  assert.equal(findTranscript('def', [home]), join(home, '.claude/projects/-p/def.jsonl'))
-  assert.equal(findTranscript('nope', [home]), null)
+  assert.equal(findTranscript({ id: 'def', home }), join(home, '.claude/projects/-p/def.jsonl'))
+  assert.equal(findTranscript({ id: 'nope-' + Date.now(), home }), null)
+})
+
+test("openChats: open Claude tabs only, with the newest turn that has a window, none from before a /clear", () => {
+  const db = join(tempDir(), 'orca.db')
+  makeDb(db, `
+    insert into agent_session_records values ('s1', 'n1', ${record('kept')}), ('s2', 'n2', ${record('codex', { provider: 'codex' })}),
+      ('s3', 'n3', ${record('closed')}), ('s4', 'n4', ${record('cleared')}),
+      ('s5', null, ${record('not started')});
+    insert into agent_session_tabs values ('t1', 's1', 0), ('t2', 's2', 1), ('t4', 's4', 2), ('t5', 's5', 3);
+    insert into journal_chat_state values ('s1', 'e2'), ('s4', 'e1');
+    insert into journal_items values
+      ('s1', 'e1', 9, 9, 0, 1, 0, ${report(999, 9)}),
+      ('s1', 'e2', 1, 1, 0, 1, 0, ${report(100, 1)}),
+      ('s1', 'e2', 2, 2, 0, 1, 0, ${report(200, 2)}),
+      ('s1', 'e2', 3, 3, 1, 1, 0, ${report(300, 3)}),
+      ('s1', 'e2', 4, 4, 0, 0, 0, ${report(400, 4)}),
+      ('s1', 'e2', 6, 6, 1, 0, 1, '{}'),
+      ('s4', 'e1', 1, 1, 0, 1, 0, ${report(500, 1)}),
+      ('s4', 'e1', 2, 2, 0, 0, 1, '{}');`)
+  const chats = openChats(db)
+  assert.deepEqual(chats.map((c) => [c.title, c.id, c.usage?.used.usedTokens ?? null]), [['kept', 'n1', 200], ['cleared', 'n4', null], ['not started', null, null]])
+  assert.equal(chats[0].usage.window.tokens, 400_000)
+  assert.equal(chats[0].workspaceId, 'p::/w')
 })

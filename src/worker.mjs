@@ -1,13 +1,11 @@
-import { render } from './cache.mjs'
-import { closeAll, watch } from './rpc.mjs'
+import { render, rowInFront } from './cache.mjs'
 
-// Only redraws the time left; it reads nothing.
-const CLOCK_MS = 1_000
-const SECRET = 'device'
+// A tab switch has no event, so this is how long the bar can show the tab before.
+const EVERY_MS = 1_000
 
-let stop = () => {}
+let timer = null
 
-// Each line once, not on every try.
+// Each line once, not on every tick.
 const logged = new Set()
 const log = text => {
   if (!logged.has(text)) console.error(text)
@@ -15,56 +13,56 @@ const log = text => {
 }
 
 export default function activate(orca) {
-  let row = null, drawn = '', focused, reads = 0, unwatch = () => {}, agyCompactsAt
-  const draw = () => {
+  let workspace = null, focuses = 0, drawn = '', agyCompactsAt
+  const draw = async row => {
     const items = render(row, Date.now(), agyCompactsAt), text = JSON.stringify(items)
     if (text === drawn) return
     drawn = text
-    Promise.all(Object.entries(items).map(([id, item]) => orca.host.call('statusBar.update', { id, ...item })))
-      // Only logged, the next change draws again: an unhandled rejection ends the worker.
-      .catch(err => { drawn = ''; log('Status bar not drawn: ' + err.message) })
-  }
-  const show = next => { row = next; draw() }
-  const secrets = {
-    get: async () => JSON.parse((await orca.host.call('secrets.get', { key: SECRET })).value ?? 'null'),
-    set: value => orca.host.call('secrets.set', { key: SECRET, value: JSON.stringify(value) }),
-  }
-  const focus = async () => {
-    const mine = ++reads
     try {
-      const id = (await orca.host.call('workspace.readContext'))?.workspaceId
-      // The event also comes when a terminal opens or closes.
-      if (mine !== reads || id === focused) return
-      focused = id
-      unwatch()
-      unwatch = () => {}
-      if (!id) return show(null)
-      unwatch = watch(id, {
-        secrets, show, log,
-        // shortcut: a paired server's workspace is not in workspace.list, but some local `folder:…` ones aren't either or have no host there, so without a tab those ask the servers too; skip them when Orca names their host.
-        mayBeElsewhere: async () => (await orca.host.call('workspace.list')).workspaces.find(w => w.id === id)?.hostId !== 'local',
-      })
+      await Promise.all(Object.entries(items).map(([id, item]) => orca.host.call('statusBar.update', { id, ...item })))
     } catch (err) {
-      if (mine !== reads) return
-      log('Workspace in focus not known: ' + err.message)
-      focused = undefined
-      unwatch()
-      show(null)
+      // Only logged, the next tick draws again: an unhandled rejection ends the worker.
+      drawn = ''
+      log('Status bar not drawn: ' + err.message)
     }
+  }
+  // The focused workspace's entry in workspace.list, with its id. Some (`folder:…`) are not in there; they match by id alone.
+  const focused = async () => {
+    const id = (await orca.host.call('workspace.readContext'))?.workspaceId
+    return id ? { ...(await orca.host.call('workspace.list')).workspaces.find(w => w.id === id), id } : null
+  }
+  const tick = async () => {
+    const mine = focuses
+    let row = null
+    try {
+      const found = workspace ?? await focused()
+      // Another workspace came into focus meanwhile.
+      if (mine !== focuses) return
+      // A git worktree without its path can't be found in Orca's DB: asked for again, as it may be too new for the list.
+      workspace = found?.path || !found?.id.startsWith('identity:') ? found : null
+      row = found && rowInFront(found)
+    } catch (err) {
+      if (mine !== focuses) return
+      log('Chat in front not known: ' + err.message)
+    }
+    await draw(row)
   }
   // A setting, as agy tells nobody where it compacts and Orca passes a worker no variable such as AGY_CLI_AUTO_COMPACT_OVERRIDE.
   const setting = () => orca.settings.get('agyCompactsAt').then(
-    at => { agyCompactsAt = at > 0 ? at : undefined; draw() },
+    at => { agyCompactsAt = at > 0 ? at : undefined; return tick() },
     err => log('Settings not read: ' + err.message))
   orca.settings.onDidChange(setting)
   setting()
-  orca.events.on('workspace.changed', focus)
+  orca.events.on('workspace.changed', () => {
+    focuses++
+    workspace = null
+    return tick()
+  })
   // An Orca older than 1.4.304 may send a restarted worker no event.
-  focus()
-  const clock = setInterval(draw, CLOCK_MS)
-  stop = () => { clearInterval(clock); unwatch(); closeAll() }
+  tick()
+  timer = setInterval(tick, EVERY_MS)
 }
 
 export function deactivate() {
-  stop()
+  clearInterval(timer)
 }

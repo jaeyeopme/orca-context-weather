@@ -47,9 +47,6 @@
       "kind": "workspace:read"
     },
     {
-      "kind": "secrets:own"
-    },
-    {
       "kind": "settings:own"
     }
   ]
