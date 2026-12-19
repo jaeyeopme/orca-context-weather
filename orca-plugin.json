@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "context-weather",
   "name": "Context Weather",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Your Claude or Antigravity chat's context as a weather forecast, plus a prompt cache countdown for Claude. Just two status bar items: no panel, no charts, no setup.",
   "license": "MIT",
   "icon": "docs/icon.png",
